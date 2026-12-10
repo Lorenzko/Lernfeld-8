@@ -1,0 +1,87 @@
+# Zabbix 7.0 lokal fuer LF8 Szenario B
+# Start:   docker compose up -d
+# Stopp:   docker compose down
+# Weboberflaeche: http://localhost:8080  (Login: Admin / zabbix)
+# Test-Postfach:  http://localhost:8025  (Mailpit)
+# Zentrale:       http://localhost:8000  (Werte aller Clients)
+
+services:
+  postgres-server:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix_pwd
+      POSTGRES_DB: zabbix
+    volumes:
+      - zabbix-db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    environment:
+      DB_SERVER_HOST: postgres-server
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix_pwd
+      POSTGRES_DB: zabbix
+    ports:
+      - "10051:10051"
+    depends_on:
+      - postgres-server
+    init: true
+    restart: unless-stopped
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: postgres-server
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix_pwd
+      POSTGRES_DB: zabbix
+      PHP_TZ: Europe/Berlin
+    ports:
+      - "8080:8080"
+    depends_on:
+      - zabbix-server
+    restart: unless-stopped
+
+  # Simulierter Client (statt einer VM)
+  lf8-client-1:
+    image: zabbix/zabbix-agent:alpine-7.0-latest
+    hostname: lf8-client-1
+    environment:
+      ZBX_HOSTNAME: lf8-client-1
+      ZBX_SERVER_HOST: zabbix-server
+    depends_on:
+      - zabbix-server
+    restart: unless-stopped
+
+  # Test-Mailserver: faengt alle Mails von monitor.py ab (nichts geht ins Internet)
+  # SMTP auf localhost:1025, Postfach im Browser: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    restart: unless-stopped
+
+  # Zentrale: sammelt die Messwerte aller Clients (monitor.py) per HTTP
+  # Uebersicht im Browser: http://localhost:8000
+  zentrale:
+    image: python:3.13-alpine
+    command: ["python", "/app/zentrale.py"]
+    environment:
+      DB_PFAD: /daten/zentrale.db
+      PYTHONUNBUFFERED: "1"
+      # deutsche Zeit (MEZ/MESZ) ohne zusaetzliche Zeitzonen-Pakete im Image
+      TZ: "CET-1CEST,M3.5.0,M10.5.0/3"
+    volumes:
+      - ./zentrale:/app:ro
+      - zentrale-daten:/daten
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+volumes:
+  zabbix-db:
+  zentrale-daten:

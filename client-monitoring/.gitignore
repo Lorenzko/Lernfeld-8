@@ -1,0 +1,9 @@
+# Laufzeitdaten (werden automatisch erzeugt)
+*.log
+alarm_status.json
+zentrale/*.db
+__pycache__/
+
+# persoenliche Notizen / lokale Einstellungen
+CLAUDE.md
+.claude/

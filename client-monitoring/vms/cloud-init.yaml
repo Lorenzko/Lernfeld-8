@@ -1,0 +1,28 @@
+#cloud-config
+# Automatische Einrichtung der LF8-VMs (wird von Multipass beim ersten Start ausgefuehrt)
+# - Zabbix-Agent (aktive Checks -> meldet sich selbst beim Zabbix-Server an)
+# - Python + psutil fuer monitor.py
+# - stress-ng, um fuer die Vorfuehrung Last zu erzeugen
+# - chrony fuer den Zeitabgleich (sonst geht die Uhr nach Standby des Laptops nach)
+package_update: true
+packages:
+  - python3-psutil
+  - stress-ng
+  - chrony
+
+runcmd:
+  # Ubuntu 24.04 hat keinen Zabbix-Agent mehr -> offizielle Paketquelle von Zabbix 7.0 (passt zum Server)
+  - wget -q -O /tmp/zabbix-release.deb https://repo.zabbix.com/zabbix/7.0/ubuntu/pool/main/z/zabbix-release/zabbix-release_latest_7.0+ubuntu24.04_all.deb
+  - dpkg -i /tmp/zabbix-release.deb
+  - apt-get update -qq
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y zabbix-agent
+  # Der Windows-Host ist das Standard-Gateway der VM. Dort laufen Zabbix (Port 10051) und Mailpit (Port 1025).
+  - GW=$(ip route | awk '/default/ {print $3; exit}')
+  - echo "$GW" > /etc/lf8-host-ip
+  - sed -i "s/^Server=.*/Server=0.0.0.0\/0/" /etc/zabbix/zabbix_agentd.conf
+  - sed -i "s/^ServerActive=.*/ServerActive=$GW:10051/" /etc/zabbix/zabbix_agentd.conf
+  - sed -i "s/^Hostname=.*/Hostname=$(hostname)/" /etc/zabbix/zabbix_agentd.conf
+  - echo "HostMetadata=lf8" >> /etc/zabbix/zabbix_agentd.conf
+  - systemctl enable zabbix-agent
+  - systemctl restart zabbix-agent
+  - mkdir -p /opt/lf8

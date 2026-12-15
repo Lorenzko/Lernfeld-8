@@ -41,6 +41,12 @@ def process_count():
     return len(psutil.pids())
 
 
+def ram_top_process():
+    """RAM-Anteil des groessten Prozesses in Prozent (Messwert 3)."""
+    anteile = (p.info["memory_percent"] or 0 for p in psutil.process_iter(["memory_percent"]))
+    return round(max(anteile, default=0), 1)
+
+
 def logged_in_users():
     """Namen der angemeldeten Benutzer (ohne Doppelte)."""
     return sorted({u.name for u in psutil.users()})
@@ -51,6 +57,7 @@ CHECKS = {
     "disk": ("Plattenplatz belegt in %", disk_percent),
     "ram": ("Arbeitsspeicher belegt in %", ram_percent),
     "procs": ("Anzahl laufender Prozesse", process_count),
+    "ramproc": ("Groesster RAM-Verbraucher in %", ram_top_process),
     "users": ("Angemeldete Benutzer", logged_in_users),
 }
 

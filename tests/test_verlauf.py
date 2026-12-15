@@ -39,6 +39,11 @@ class LogParserTest(unittest.TestCase):
     def test_fehlende_datei_ist_leer(self):
         self.assertEqual(verlauf.lies_datei("gibt/es/nicht.log"), {})
 
+    def test_glatte_achsen_obergrenze(self):
+        self.assertEqual(verlauf.schoene_obergrenze(106.7), 120)
+        self.assertEqual(verlauf.schoene_obergrenze(660), 700)
+        self.assertEqual(verlauf.schoene_obergrenze(55), 60)
+
     def test_passt_zum_format_von_monitor(self):
         # Schutz gegen Formataenderungen in monitor.py: die Meldungszeile muss weiter erkannt werden
         quelltext = (Path(__file__).resolve().parent.parent / "client-monitoring" / "monitor.py").read_text(

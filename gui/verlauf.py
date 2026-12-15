@@ -9,6 +9,7 @@ Aufruf:
     py gui/verlauf.py --datei pfad/zur.log  # andere Log-Datei
 """
 import argparse
+import math
 import re
 from collections import defaultdict
 from datetime import datetime
@@ -42,6 +43,15 @@ def lies_log(zeilen):
         reihen[(treffer["host"], treffer["text"])].append(
             (zeit, float(treffer["wert"]), treffer["status"], float(treffer["soft"]), float(treffer["hard"])))
     return dict(reihen)
+
+
+def schoene_obergrenze(wert):
+    """Rundet die Obergrenze der y-Achse auf einen glatten Wert (z. B. 106.7 -> 120)."""
+    stufe = 10 ** math.floor(math.log10(wert))
+    for faktor in (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10):
+        if wert <= faktor * stufe:
+            return faktor * stufe
+    return 10 * stufe
 
 
 def lies_datei(pfad):
@@ -116,7 +126,7 @@ class VerlaufFenster:
 
         links, rechts, oben, unten = 60, breite - 20, 20, hoehe - 40
         soft, hard = punkte[-1][3], punkte[-1][4]
-        y_max = max(hard * 1.1, max(p[1] for p in punkte) * 1.1, 1)
+        y_max = schoene_obergrenze(max(hard * 1.1, max(p[1] for p in punkte) * 1.1, 1))
 
         def y(wert):
             return unten - (wert / y_max) * (unten - oben)
@@ -129,12 +139,12 @@ class VerlaufFenster:
         for anteil in (0, 0.25, 0.5, 0.75, 1):
             wert = y_max * anteil
             c.create_line(links - 4, y(wert), links, y(wert), fill=ACHSE)
-            c.create_text(links - 8, y(wert), text=f"{wert:g}"[:6], anchor="e", fill=SCHRIFT, font=("Consolas", 9))
+            c.create_text(links - 8, y(wert), text=f"{wert:g}", anchor="e", fill=SCHRIFT, font=("Consolas", 9))
 
         # Soft- und Hardlimit als gestrichelte Linien
         for grenze, farbe, name in ((soft, FARBE["SOFTLIMIT"], "Softlimit"), (hard, FARBE["HARDLIMIT"], "Hardlimit")):
             c.create_line(links, y(grenze), rechts, y(grenze), fill=farbe, dash=(6, 4))
-            c.create_text(rechts - 4, y(grenze) - 8, text=f"{name} {grenze:g}", anchor="e", fill=farbe,
+            c.create_text(rechts - 4, y(grenze) - 4, text=f"{name} {grenze:g}", anchor="se", fill=farbe,
                           font=("Segoe UI", 9))
 
         # Verlauf als Linie, jeder Messpunkt in der Farbe seines Status
@@ -146,8 +156,9 @@ class VerlaufFenster:
 
         # Zeitachse: erster, mittlerer und letzter Zeitpunkt
         for i in sorted({0, len(punkte) // 2, len(punkte) - 1}):
-            c.create_text(x(i), unten + 14, text=punkte[i][0].strftime("%d.%m. %H:%M"), fill=SCHRIFT,
-                          font=("Consolas", 9))
+            ausrichtung = "nw" if i == 0 else ("ne" if i == len(punkte) - 1 else "n")
+            c.create_text(x(i), unten + 6, text=punkte[i][0].strftime("%d.%m. %H:%M"), anchor=ausrichtung,
+                          fill=SCHRIFT, font=("Consolas", 9))
         letzter = punkte[-1]
         c.create_text(links + 8, oben + 8, anchor="nw", fill=FARBE.get(letzter[2], SCHRIFT), font=("Segoe UI", 11),
                       text=f"Aktuell: {letzter[1]:g} ({letzter[2]})")

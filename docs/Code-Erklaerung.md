@@ -952,22 +952,23 @@ Dieses Skript ist abschnittsweise erklärt:
 | Zeilen | Abschnitt | Was passiert |
 |---|---|---|
 | 1–10 | Docstring | Zweck und Aufruf (`--datei` für eine andere Log-Datei). |
-| 11–15 | Importe | `re` (reguläre Ausdrücke) zum Zerlegen der Log-Zeilen, `defaultdict` zum Sammeln der Messreihen, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
-| 17 | `STANDARD_LOG` | Pfad zu `client-monitoring/monitor.log`, berechnet von der Lage der Datei aus. |
-| 19–24 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
-| 26–27 | Farben | Status → Farbe (wie in der GUI) und die Farben für Hintergrund, Achsen und Schrift. |
-| 30–44 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
-| 47–52 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
-| 55–86 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste mit zwei Auswahllisten (`ttk.Combobox`), Button „Neu laden“, Info-Text und die Zeichenfläche (`tk.Canvas`). Bei einer Auswahl und bei Größenänderung des Fensters wird neu gezeichnet. |
-| 88–98 | `laden()` | Liest das Log, füllt die Host-Liste und zeigt die Anzahl der Messungen. Mit `after(10_000, …)` ruft sich die Methode alle 10 Sekunden selbst wieder auf, wie die Warteschlange in `gui_start.py`. |
-| 100–105 | `auswahl_aktualisieren()` | Füllt die Messwert-Liste passend zum gewählten Host. |
-| 107–115 | `zeichnen()`: Start | Löscht die Fläche. Gibt es keine Daten, erscheint ein Hinweis („Zuerst monitor.py ausführen“). |
-| 117–125 | Koordinaten | Ränder festlegen. Die y-Achse reicht bis 10 % über das Hardlimit bzw. den größten Wert. Die Hilfsfunktionen `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
-| 127–132 | Achsen | Achsenlinien und fünf Beschriftungen an der y-Achse (0 %, 25 %, … des Bereichs). |
-| 134–138 | Limits | Softlimit (gelb) und Hardlimit (rot) als gestrichelte Linien (`dash=(6, 4)`) mit Beschriftung. |
-| 140–145 | Verlauf | Eine Linie durch alle Messpunkte, darüber pro Messung ein Kreis in der Farbe seines Status. |
-| 147–153 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten. Oben links steht der aktuelle Wert in Statusfarbe. |
-| 156–171 | `main()` | Parameter `--datei` lesen, tkinter importieren, Fenster erzeugen, Ereignisschleife starten. |
+| 11–16 | Importe | `math` für die Achsenskalierung, `re` (reguläre Ausdrücke) zum Zerlegen der Log-Zeilen, `defaultdict` zum Sammeln der Messreihen, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
+| 18 | `STANDARD_LOG` | Pfad zu `client-monitoring/monitor.log`, berechnet von der Lage der Datei aus. |
+| 20–25 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
+| 27–28 | Farben | Status → Farbe (wie in der GUI) und die Farben für Hintergrund, Achsen und Schrift. |
+| 31–45 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
+| 48–55 | `schoene_obergrenze()` | Rundet die Obergrenze der y-Achse auf einen glatten Wert (106,7 → 120), damit die Achse glatte Zahlen zeigt. `math.log10` bestimmt die Größenordnung (z. B. 100), dann wird der kleinste passende Faktor gesucht. |
+| 57–62 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
+| 65–96 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste mit zwei Auswahllisten (`ttk.Combobox`), Button „Neu laden“, Info-Text und die Zeichenfläche (`tk.Canvas`). Bei einer Auswahl und bei Größenänderung des Fensters wird neu gezeichnet. |
+| 98–108 | `laden()` | Liest das Log, füllt die Host-Liste und zeigt die Anzahl der Messungen. Mit `after(10_000, …)` ruft sich die Methode alle 10 Sekunden selbst wieder auf, wie die Warteschlange in `gui_start.py`. |
+| 110–115 | `auswahl_aktualisieren()` | Füllt die Messwert-Liste passend zum gewählten Host. |
+| 117–125 | `zeichnen()`: Start | Löscht die Fläche. Gibt es keine Daten, erscheint ein Hinweis („Zuerst monitor.py ausführen“). |
+| 127–135 | Koordinaten | Ränder festlegen. Die y-Achse reicht bis 10 % über das Hardlimit bzw. den größten Wert, aufgerundet auf einen glatten Wert. Die Hilfsfunktionen `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
+| 137–142 | Achsen | Achsenlinien und fünf Beschriftungen an der y-Achse (0 %, 25 %, … des Bereichs). |
+| 144–148 | Limits | Softlimit (gelb) und Hardlimit (rot) als gestrichelte Linien (`dash=(6, 4)`) mit Beschriftung. |
+| 150–155 | Verlauf | Eine Linie durch alle Messpunkte, darüber pro Messung ein Kreis in der Farbe seines Status. |
+| 157–164 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten. Der erste ist links-, der letzte rechtsbündig ausgerichtet, damit nichts abgeschnitten wird. Oben links steht der aktuelle Wert in Statusfarbe. |
+| 167–182 | `main()` | Parameter `--datei` lesen, tkinter importieren, Fenster erzeugen, Ereignisschleife starten. |
 
 ---
 
@@ -976,7 +977,7 @@ Dieses Skript ist abschnittsweise erklärt:
 | Datei | Tests | prüft |
 |---|---:|---|
 | `tests/test_messwert3_parameter.py` | 10 | Messwert 3 (größter RAM-Verbraucher, Top-Liste, Limits in der INI) und `--limit`/`--nur` aus #24, inkl. ungültiger Eingaben. Außerdem, dass simulierte Werte nicht mehr unnötig gemessen werden. |
-| `tests/test_verlauf.py` | 5 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, Kopplung an das Log-Format von `monitor.py`. |
+| `tests/test_verlauf.py` | 6 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, glatte Achsen-Obergrenze, Kopplung an das Log-Format von `monitor.py`. |
 
 Alle Tests laufen bei jedem Push automatisch über GitHub Actions (`.github/workflows/tests.yml`).
 ---

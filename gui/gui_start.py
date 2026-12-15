@@ -3,7 +3,7 @@ gui_start.py - Skript-Zentrale fuer Lernfeld 8
 Startet alle Skripte des Repos und zeigt ihre Ausgaben live in einem Fenster an.
 Jedes Skript bekommt einen eigenen Reiter, der Reiter "Gesamt" zeigt alles zusammen.
 
-Start: Doppelklick auf Start.bat (oder: py gui_start.py)
+Start: Doppelklick auf Start.bat (oder: py gui/gui_start.py)
 """
 import os
 import queue
@@ -17,18 +17,18 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, scrolledtext, ttk
 
-ORDNER = Path(__file__).resolve().parent
+ORDNER = Path(__file__).resolve().parent.parent  # Hauptordner des Repos
 CM = ORDNER / "client-monitoring"
-
+SUCHPFAD = os.pathsep.join(str(ORDNER / p) for p in ("skripte", "client-monitoring", "client-monitoring/zentrale"))
 # Name, Befehl (ohne Python), Arbeitsordner, laeuft dauerhaft?, Wartezeit beim "Alle starten" in ms
 SKRIPTE = [
     ("Zentrale (Server)", ["zentrale/zentrale.py"], CM, True, 0),
-    ("Prozess-Anzahl", ["prozess_anzahl.py"], ORDNER, False, 0),
-    ("RAM-Auslastung", ["Belastungs Skript"], ORDNER, False, 0),
+    ("Prozess-Anzahl", ["skripte/prozess_anzahl.py"], ORDNER, False, 0),
+    ("RAM-Auslastung", ["skripte/ram_auslastung.py"], ORDNER, False, 0),
     ("Client-Check", ["client_check.py"], CM, False, 0),
-    ("Speicher-Warnung", ["Warnung Skript.py"], ORDNER, True, 0),
+    ("Speicher-Warnung", ["skripte/speicher_warnung.py"], ORDNER, True, 0),
     ("Monitor", ["monitor.py"], CM, False, 2000),
-    ("Unit-Tests", ["-m", "unittest", "-v", "test_warnung", "test_prozess_anzahl"], ORDNER, False, 0),
+    ("Unit-Tests", ["-m", "unittest", "discover", "-s", "tests", "-v"], ORDNER, False, 0),
 ]
 
 HINTERGRUND = "#1e1e1e"
@@ -76,7 +76,7 @@ class SkriptTab:
             return  # laeuft schon
         self.gestoppt = False
         befehl = [sys.executable, "-u", *self.befehl]  # -u: Ausgabe sofort, nicht gepuffert
-        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONPATH": SUCHPFAD}
         extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         self.app.schreibe(self, f"=== {datetime.now():%H:%M:%S} Start: {' '.join(self.befehl)} ===\n")
         try:

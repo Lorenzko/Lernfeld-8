@@ -7,13 +7,12 @@ Dieses Dokument erklärt **jede Codezeile** aller Python-Skripte im Repo [Lorenz
 ## So hängen die Skripte zusammen
 
 
-Start.bat ──startet──► gui_start.py (GUI)
+Start.bat ──startet──► gui/gui_start.py (GUI)
                           │ startet als eigene Prozesse und zeigt die Ausgaben live:
-                          ├── prozess_anzahl.py         Anzahl laufender Prozesse   (neu)
-                          ├── Belastungs Skript         RAM-Werte
-                          ├── Warnung Skript.py         Speicherplatz C: überwachen (dauerhaft)
-                          ├── test_warnung.py ┐
-                          ├── test_prozess_anzahl.py ┘  Unit-Tests
+                          ├── skripte/prozess_anzahl.py     Anzahl laufender Prozesse
+                          ├── skripte/ram_auslastung.py     RAM-Werte
+                          ├── skripte/speicher_warnung.py   Speicherplatz C: überwachen (dauerhaft)
+                          ├── tests/  (pytest / unittest)   Unit- und Integrationstests
                           └── client-monitoring/
                               ├── client_check.py       Messwerte (psutil) ◄── importiert von monitor.py
                               ├── monitor.py            Limits prüfen, Log, Mail ──HTTP POST──┐
@@ -24,9 +23,9 @@ Start.bat ──startet──► gui_start.py (GUI)
 
 | Skript | Ergebnis |
 |---|---|
-| prozess_anzahl.py |  356 laufende Prozesse, Exit 0 |
-| Belastungs Skript |  63,78 GB RAM gesamt, 38,3 % belegt |
-| Warnung Skript.py |  läuft (C: 45,4 %, also unter dem Softlimit, keine Warnung) |
+| skripte/prozess_anzahl.py |  356 laufende Prozesse, Exit 0 |
+| skripte/ram_auslastung.py |  63,78 GB RAM gesamt, 38,3 % belegt |
+| skripte/speicher_warnung.py |  läuft (C: 45,4 %, also unter dem Softlimit, keine Warnung) |
 | Unit-Tests (test_warnung + test_prozess_anzahl) |  6 von 6 OK |
 | client_check.py |  Text- und JSON-Ausgabe |
 | monitor.py |  Exit 0 (echt), Exit 2 (simuliert RAM 97 %), Meldung an die Zentrale angekommen |
@@ -37,21 +36,21 @@ Nicht getestet: `demo.ps1`, `docker-compose.yml` und die `vms/`-Skripte. Dafür 
 
 ## Inhalt
 
-- [prozess_anzahl.py (neu)](#prozess-anzahl-py-neu)
-- [test_prozess_anzahl.py (neu)](#test-prozess-anzahl-py-neu)
-- [Warnung Skript.py](#warnung-skript-py)
-- [test_warnung.py](#test-warnung-py)
-- [Belastungs Skript](#belastungs-skript)
+- [skripte/prozess_anzahl.py](#skripteprozess_anzahlpy)
+- [tests/test_prozess_anzahl.py](#teststest_prozess_anzahlpy)
+- [skripte/speicher_warnung.py](#skriptespeicher_warnungpy-früher-warnung-skriptpy)
+- [tests/test_speicher_warnung.py](#teststest_speicher_warnungpy-früher-test_warnungpy)
+- [skripte/ram_auslastung.py](#skripteram_auslastungpy-früher-belastungs-skript)
 - [client-monitoring/client_check.py](#client-monitoring-client-check-py)
 - [client-monitoring/monitor.py](#client-monitoring-monitor-py)
 - [client-monitoring/zentrale/zentrale.py](#client-monitoring-zentrale-zentrale-py)
-- [gui_start.py (neu)](#gui-start-py-neu)
+- [gui/gui_start.py](#guigui_startpy)
 - [Start.bat (neu)](#start-bat-neu)
 - [Infrastruktur-Dateien (abschnittsweise)](#infrastruktur-dateien-abschnittsweise)
 - [Gefundene Auffälligkeiten und Verbesserungsideen](#gefundene-auffälligkeiten-und-verbesserungsideen)
 
 
-## prozess_anzahl.py (neu)
+## skripte/prozess_anzahl.py
 
 **Was macht das Skript?** Ermittelt die **Anzahl der laufenden Prozesse** und gibt sie aus. Als Zusatz listet es die Programme mit den meisten Prozessen (Standard: Top 5). Das ist die neue Aufgabe aus dem Sprint.
 
@@ -103,7 +102,7 @@ Top 5 Programme nach Anzahl der Prozesse:
 
 ---
 
-## test_prozess_anzahl.py (neu)
+## tests/test_prozess_anzahl.py
 
 **Was macht das Skript?** Drei Unit-Tests für `prozess_anzahl.py`: zwei mit Attrappen (Mocks), einer gegen das echte System.
 
@@ -132,7 +131,7 @@ Top 5 Programme nach Anzahl der Prozesse:
 
 ---
 
-## Warnung Skript.py
+## skripte/speicher_warnung.py (früher „Warnung Skript.py“)
 
 **Was macht das Skript?** Überwacht dauerhaft den belegten Speicherplatz von Laufwerk C: und warnt ab 50 % (Softlimit) bzw. 80 % (Hardlimit). Es prüft alle 60 Sekunden und läuft endlos, bis es gestoppt wird.
 
@@ -174,7 +173,7 @@ Top 5 Programme nach Anzahl der Prozesse:
 
 ---
 
-## test_warnung.py
+## tests/test_speicher_warnung.py (früher test_warnung.py)
 
 **Was macht das Skript?** Drei Unit-Tests für `Warnung Skript.py`: Prozentrechnung, Verhalten bei 85 % (Hardlimit) und bei 40 % (nichts).
 
@@ -194,7 +193,7 @@ OK
 | 5 | `import unittest         # Das eingebaute Testmodul von Python` | Importiert `unittest`, das in Python eingebaute Test-Framework. |
 | 6 | `from pathlib import Path  # Erleichtert den Umgang mit Dateipfaden` | Importiert die Klasse `Path` für bequeme, betriebssystemunabhängige Dateipfade. |
 | 7 | `from unittest import mock # "mock" ersetzt echte Funktionen durch Attrappen, z. B. den echten Speicherzugriff` | Importiert `mock`. Damit werden echte Funktionen im Test durch Attrappen (Mocks) ersetzt. |
-| 13 | `pfad = Path(__file__).with_name("Warnung Skript.py")  # Pfad zur Skriptdatei im selben Ordner wie dieser Test` | `Path(__file__)` ist der Pfad dieser Testdatei. `.with_name(...)` tauscht den Dateinamen aus und ergibt so den Pfad zu „Warnung Skript.py“ im selben Ordner. |
+| 13 | `pfad = Path(__file__).resolve().parent.parent / "skripte" / "speicher_warnung.py"  # Pfad zum Skript im Ordner skripte/` | `Path(__file__).resolve()` ist der absolute Pfad dieser Testdatei. `.parent.parent` geht von `tests/` zurück ins Hauptverzeichnis, dann weiter nach `skripte/speicher_warnung.py`. |
 | 14 | `spec = importlib.util.spec_from_file_location("warnung", pfad)  # Bauplan für das Modul erstellen, Name "warnung"` | Erstellt eine *Modul-Spezifikation* (Bauplan) für die Datei unter dem Modulnamen `warnung`. |
 | 15 | `warnung = importlib.util.module_from_spec(spec)        # Leeres Modul aus dem Bauplan erstellen` | Erzeugt aus dem Bauplan ein noch leeres Modulobjekt. |
 | 16 | `spec.loader.exec_module(warnung)                       # Den Code der Datei in das Modul ausführen` | Führt den Code der Datei in diesem Modul aus. Danach stehen alle Funktionen und Konstanten als `warnung.xyz` zur Verfügung. `main()` startet dabei nicht, wegen `if __name__ == "__main__"`. |
@@ -219,9 +218,9 @@ OK
 
 ---
 
-## Belastungs Skript
+## skripte/ram_auslastung.py (früher „Belastungs Skript“)
 
-**Was macht das Skript?** Liest einmal den Arbeitsspeicher (RAM) aus und gibt Gesamt, Verfügbar, Belegt und Auslastung aus. Trotz des Namens erzeugt es **keine** Last, es misst nur. Die Datei hat keine Endung `.py`, deshalb erkennen Editoren sie nicht automatisch als Python-Code.
+**Was macht das Skript?** Liest einmal den Arbeitsspeicher (RAM) aus und gibt Gesamt, Verfügbar, Belegt und Auslastung aus. Es misst nur und erzeugt keine Last. Deshalb heißt es seit dem Umbau `ram_auslastung.py` statt „Belastungs Skript“.
 
 **Test auf deinem PC:**  läuft, Exit-Code 0.
 
@@ -671,7 +670,7 @@ Zentrale laeuft auf Port 8765
 
 ---
 
-## gui_start.py (neu)
+## gui/gui_start.py
 
 **Was macht das Skript?** Die grafische Oberfläche (tkinter): ein Reiter pro Skript mit Start/Stopp und Live-Ausgabe, dazu „Alle starten“, „Alle stoppen“, ein Gesamt-Reiter und „Ausgaben speichern“.
 
@@ -718,7 +717,7 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 
 | Zeile | Code | Erklärung |
 |---:|---|---|
-| 1–7 | `"""`<br>`gui_start.py - Skript-Zentrale fuer Lernfeld 8`<br>`Startet alle Skripte des Repos und zeigt ihre Ausgaben live in einem Fenster an.`<br>`Jedes Skript bekommt einen eigenen Reiter, der Reiter "Gesamt" zeigt alles zusammen.`<br>`Start: Doppelklick auf Start.bat (oder: py gui_start.py)`<br>`"""` | Docstring: Die GUI startet alle Skripte, zeigt sie in Reitern (Tabs) an und wird über die Start.bat gestartet. |
+| 1–7 | `"""`<br>`gui_start.py - Skript-Zentrale fuer Lernfeld 8`<br>`Startet alle Skripte des Repos und zeigt ihre Ausgaben live in einem Fenster an.`<br>`Jedes Skript bekommt einen eigenen Reiter, der Reiter "Gesamt" zeigt alles zusammen.`<br>`Start: Doppelklick auf Start.bat (oder: py gui/gui_start.py)`<br>`"""` | Docstring: Die GUI startet alle Skripte, zeigt sie in Reitern (Tabs) an und wird über die Start.bat gestartet. |
 | 8 | `import os` | `os` für Umgebungsvariablen und die Erkennung von Windows. |
 | 9 | `import queue` | `queue`: thread-sichere Warteschlange. Darüber reichen die Lese-Threads ihre Zeilen an die GUI weiter. |
 | 10 | `import subprocess` | `subprocess` startet andere Programme (hier die Skripte) als eigene Prozesse. |
@@ -730,9 +729,10 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 | 16 | `from datetime import datetime` | `datetime` für Zeitstempel. |
 | 17 | `from pathlib import Path` | `Path` für Pfade. |
 | 18 | `from tkinter import messagebox, scrolledtext, ttk` | Aus tkinter: `messagebox` (Hinweisfenster), `scrolledtext` (Textfeld mit Scrollbalken), `ttk` (modernere Widgets). |
-| 20 | `ORDNER = Path(__file__).resolve().parent` | Ordner der GUI, also das Hauptverzeichnis des Repos. |
+| 20 | `ORDNER = Path(__file__).resolve().parent.parent  # Hauptordner des Repos` | Hauptordner des Repos. Die GUI liegt in `gui/`, deshalb geht `.parent.parent` zwei Ebenen nach oben (Datei → `gui/` → Repo). |
 | 21 | `CM = ORDNER / "client-monitoring"` | Unterordner `client-monitoring`. |
-| 24–32 | `SKRIPTE = [`<br>`    ("Zentrale (Server)", ["zentrale/zentrale.py"], CM, True, 0),`<br>`    ("Prozess-Anzahl", ["prozess_anzahl.py"], ORDNER, False, 0),`<br>`    ("RAM-Auslastung", ["Belastungs Skript"], ORDNER, False, 0),`<br>`    ("Client-Check", ["client_check.py"], CM, False, 0),`<br>`    ("Speicher-Warnung", ["Warnung Skript.py"], ORDNER, True, 0),`<br>`    ("Monitor", ["monitor.py"], CM, False, 2000),`<br>`    ("Unit-Tests", ["-m", "unittest", "-v", "test_warnung", "test_prozess_anzahl"], ORDNER, False, 0),`<br>`]` | Liste aller Skripte. Jeder Eintrag enthält: Anzeigename, Befehl (ohne Python davor), Arbeitsordner, ob das Skript dauerhaft läuft und die Wartezeit beim „Alle starten“. Die Zentrale steht vorn, damit sie läuft, bevor der Monitor (2000 ms später) seine Werte schickt. Die Unit-Tests starten über `python -m unittest -v`. |
+| 22 | `SUCHPFAD = os.pathsep.join(str(ORDNER / p) for p in ("skripte", "client-monitoring", "client-monitoring/zentrale"))` | Suchpfad für Python-Module (`PYTHONPATH`): die Ordner `skripte`, `client-monitoring` und `client-monitoring/zentrale`. `os.pathsep` ist das Trennzeichen des Betriebssystems (`;` unter Windows, `:` unter Linux). So finden die Tests die Skripte per `import`. |
+| 24–32 | `SKRIPTE = [`<br>`    ("Zentrale (Server)", ["zentrale/zentrale.py"], CM, True, 0),`<br>`    ("Prozess-Anzahl", ["skripte/prozess_anzahl.py"], ORDNER, False, 0),`<br>`    ("RAM-Auslastung", ["skripte/ram_auslastung.py"], ORDNER, False, 0),`<br>`    ("Client-Check", ["client_check.py"], CM, False, 0),`<br>`    ("Speicher-Warnung", ["skripte/speicher_warnung.py"], ORDNER, True, 0),`<br>`    ("Monitor", ["monitor.py"], CM, False, 2000),`<br>`    ("Unit-Tests", ["-m", "unittest", "discover", "-s", "tests", "-v"], ORDNER, False, 0),`<br>`]` | Liste aller Skripte. Jeder Eintrag enthält: Anzeigename, Befehl (ohne Python davor), Arbeitsordner, ob das Skript dauerhaft läuft und die Wartezeit beim „Alle starten“. Die Zentrale steht vorn, damit sie läuft, bevor der Monitor (2000 ms später) seine Werte schickt. Die Unit-Tests starten über `python -m unittest -v`. |
 | 34 | `HINTERGRUND = "#1e1e1e"` | Hintergrundfarbe der Textfelder (dunkel wie in VS Code). |
 | 35 | `SCHRIFT = "#d4d4d4"` | Schriftfarbe. |
 | 36–37 | `FARBEN = {"bereit": "#808080", "läuft": "#3794ff", "fertig": "#4ec9b0",`<br>`          "Fehler": "#f14c4c", "gestoppt": "#cca700"}` | Farben der Statusanzeige: grau = bereit, blau = läuft, grün = fertig, rot = Fehler, gelb = gestoppt bzw. Softlimit. |
@@ -769,7 +769,7 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 | 76 | `            return  # laeuft schon` | … wird nichts getan, damit es nicht doppelt startet. |
 | 77 | `        self.gestoppt = False` | Merker zurücksetzen. |
 | 78 | `        befehl = [sys.executable, "-u", *self.befehl]  # -u: Ausgabe sofort, nicht gepuffert` | Befehl zusammenbauen: Python-Interpreter, `-u` (unbuffered, damit jede Ausgabe sofort ankommt) und der Skriptbefehl. `*` entpackt die Liste. |
-| 79 | `        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}` | Umgebungsvariablen kopieren und UTF-8 erzwingen, damit Umlaute (ü, ä) korrekt ankommen. |
+| 79 | `        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONPATH": SUCHPFAD}` | Umgebungsvariablen kopieren, UTF-8 erzwingen (damit Umlaute korrekt ankommen) und `PYTHONPATH` auf den Suchpfad aus Zeile 22 setzen. |
 | 80 | `        extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}` | Unter Windows kein zusätzliches schwarzes Konsolenfenster öffnen (`CREATE_NO_WINDOW`). |
 | 81 | `        self.app.schreibe(self, f"=== {datetime.now():%H:%M:%S} Start: {' '.join(self.befehl)} ===\n")` | Startzeile in die Ausgabe schreiben. |
 | 82 | `        try:` | Fehler abfangen: |
@@ -914,9 +914,9 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 | 37 | `)` | Ende des Blocks. |
 | 40 | `where pyw >nul 2>nul` | Sucht `pyw`. Das ist die Python-Variante ohne Konsolenfenster. |
 | 41 | `if errorlevel 1 (` | Gibt es kein `pyw` … |
-| 42 | `    %PY% gui_start.py` | … wird die GUI mit normalem Python gestartet. Das Konsolenfenster bleibt dann offen. |
+| 42 | `    %PY% gui\gui_start.py` | … wird die GUI mit normalem Python gestartet. Das Konsolenfenster bleibt dann offen. |
 | 43 | `) else (` | Sonst … |
-| 44 | `    start "" pyw -3 gui_start.py` | … startet `start ""` die GUI mit `pyw` als eigenes Programm. Die Batch-Datei muss nicht warten. |
+| 44 | `    start "" pyw -3 gui\gui_start.py` | … startet `start ""` die GUI mit `pyw` als eigenes Programm. Die Batch-Datei muss nicht warten. |
 | 45 | `)` | Ende des Blocks. |
 | 46 | `exit /b 0` | Batch-Datei mit Code 0 (Erfolg) beenden. Das Konsolenfenster schließt sich. |
 
@@ -960,9 +960,9 @@ Beim Testen und Durchgehen der Zeilen ist Folgendes aufgefallen. Keiner der Punk
 
 1. **`Warnung Skript.py` läuft nur unter Windows.** `PFAD = "C:\\"` ist fest eingetragen. Unter Linux (z. B. auf den VMs) bricht das Skript mit `FileNotFoundError` ab. Lösung wie in `client_check.py`: `"/" if os.name != "nt" else "C:\\"`.
 2. **`Warnung Skript.py` ist unter 50 % stumm.** Es gibt nur die Startzeile aus, dann 60 s nichts. Das wirkt, als hinge es. Eine kurze OK-Zeile pro Runde würde helfen.
-3. **`Belastungs Skript`: Name und Endung.** Das Skript misst nur den RAM und erzeugt keine Last. Ohne `.py` erkennen VS Code und Windows es nicht als Python. Vorschlag: `ram_auslastung.py`. Danach den Eintrag in `gui_start.py` (Liste `SKRIPTE`) anpassen.
-4. **Leerzeichen in Dateinamen** (`Warnung Skript.py`) erzwingen den Umweg über `importlib` in `test_warnung.py`. Mit `warnung_skript.py` reicht ein normaler `import`.
+3. ~~**`Belastungs Skript`: Name und Endung.**~~ **Erledigt:** heißt jetzt `skripte/ram_auslastung.py`.
+4. ~~**Leerzeichen in Dateinamen.**~~ **Erledigt:** `Warnung Skript.py` heißt jetzt `skripte/speicher_warnung.py`. Der Test lädt die Datei weiter per Pfad, ein normaler `import speicher_warnung` würde jetzt aber auch gehen.
 5. **`monitor.py`, Funktion `messe()`:** `simuliert.get(name, funktion())` misst immer, auch bei simulierten Werten, weil Python das Argument vorher auswertet. Bei der CPU kostet das 1 s. Besser: `werte[name] = simuliert[name] if name in simuliert else funktion()`.
 6. **Doppelte Logik:** `Warnung Skript.py` (Platte, 50/80 %) und `monitor.py` (Platte, 85/95 % aus `monitor.ini`) prüfen denselben Wert mit unterschiedlichen Limits. Das Team sollte sich auf einen Weg einigen.
-7. **Tests fehlen für `client-monitoring/`.** `bewerte()`, `lies_simulation()` und `pruefe_meldung()` lassen sich gut per Unit-Test prüfen, so wie `test_warnung.py` es vormacht.
+7. ~~**Tests fehlen für `client-monitoring/`.**~~ **Erledigt:** `tests/test_client_monitoring.py` prüft `bewerte()`, `lies_simulation()` und `pruefe_meldung()`, `tests/test_integration.py` den Weg Monitor → Zentrale. GitHub Actions führt alle Tests bei jedem Push aus.
 8. **Zentrale ohne Anmeldung** (steht schon im README): Sie lauscht auf `0.0.0.0`, deshalb fragt die Windows-Firewall beim ersten Start nach. Für den echten Betrieb wären HTTPS und ein API-Schlüssel nötig.

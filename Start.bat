@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================
-rem  Start.bat - startet die LF8 Skript-Zentrale (gui_start.py)
+rem  Start.bat - startet die LF8 Skript-Zentrale (gui\gui_start.py)
 rem  Doppelklick genuegt. Fehlt psutil, wird es installiert.
 rem ============================================================
 title LF8 Skript-Zentrale
@@ -39,8 +39,8 @@ if errorlevel 1 (
 rem --- GUI ohne Konsolenfenster starten (pyw), sonst mit python ---
 where pyw >nul 2>nul
 if errorlevel 1 (
-    %PY% gui_start.py
+    %PY% gui\gui_start.py
 ) else (
-    start "" pyw -3 gui_start.py
+    start "" pyw -3 gui\gui_start.py
 )
 exit /b 0

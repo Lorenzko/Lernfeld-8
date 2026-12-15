@@ -7,10 +7,10 @@ from pathlib import Path  # Erleichtert den Umgang mit Dateipfaden
 from unittest import mock # "mock" ersetzt echte Funktionen durch Attrappen, z. B. den echten Speicherzugriff
 
 # ---------- DAS ZU TESTENDE SKRIPT LADEN ----------
-# "Warnung Skript.py" hat ein Leerzeichen im Namen. Ein normaler "import" würde nicht funktionieren,
-# deshalb laden wir die Datei hier manuell.
+# Das Skript liegt im Ordner skripte/ (früher "Warnung Skript.py"). Wir laden die Datei per Pfad,
+# damit der Test aus jedem Ordner heraus funktioniert.
 
-pfad = Path(__file__).with_name("Warnung Skript.py")  # Pfad zur Skriptdatei im selben Ordner wie dieser Test
+pfad = Path(__file__).resolve().parent.parent / "skripte" / "speicher_warnung.py"  # Pfad zum Skript im Ordner skripte/
 spec = importlib.util.spec_from_file_location("warnung", pfad)  # Bauplan für das Modul erstellen, Name "warnung"
 warnung = importlib.util.module_from_spec(spec)        # Leeres Modul aus dem Bauplan erstellen
 spec.loader.exec_module(warnung)                       # Den Code der Datei in das Modul ausführen

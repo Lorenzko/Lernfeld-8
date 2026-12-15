@@ -1,0 +1,57 @@
+# Automatische Tests (CI) – laufen bei jedem Push, bei jedem Pull Request
+# und auf Knopfdruck (Actions -> Tests -> "Run workflow").
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false          # die anderen Kombinationen laufen weiter, wenn eine fehlschlaegt
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.12", "3.13"]
+    defaults:
+      run:
+        shell: bash             # gleiche Befehle unter Windows und Linux
+
+    steps:
+      - name: Code auschecken
+        uses: actions/checkout@v4
+
+      - name: Python ${{ matrix.python }} einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Abhaengigkeiten installieren
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Code-Pruefung (ruff)
+        run: ruff check .
+
+      - name: Unit- und Integrationstests (pytest)
+        run: python -m pytest -v --junitxml=testergebnis.xml
+
+      - name: Skripte einmal ausfuehren (Smoke-Test)
+        run: |
+          python skripte/prozess_anzahl.py
+          python skripte/ram_auslastung.py
+          python client-monitoring/client_check.py
+          python client-monitoring/client_check.py --json
+
+      - name: Testergebnis hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testergebnis-${{ matrix.os }}-py${{ matrix.python }}
+          path: testergebnis.xml

@@ -1,0 +1,19 @@
+[project]
+name = "lernfeld-8-monitoring"
+version = "0.2.0"
+description = "Lernfeld 8: Systemmonitoring mit Soft-/Hardlimit, Alarm, Zentrale und GUI"
+requires-python = ">=3.10"
+dependencies = ["psutil>=5.9"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Damit die Tests die Skripte direkt importieren koennen (z. B. "import prozess_anzahl")
+pythonpath = ["skripte", "client-monitoring", "client-monitoring/zentrale"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# Nur echte Fehler pruefen: Syntaxfehler, undefinierte Namen, ungenutzte Importe
+select = ["E9", "F63", "F7", "F82", "F401"]

@@ -1,3 +1,8 @@
 # Laufzeitdaten der GUI
 __pycache__/
 ausgaben_*.txt
+
+# Testergebnisse
+testergebnis.xml
+.pytest_cache/
+.ruff_cache/

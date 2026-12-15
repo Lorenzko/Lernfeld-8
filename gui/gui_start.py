@@ -25,10 +25,12 @@ SKRIPTE = [
     ("Zentrale (Server)", ["zentrale/zentrale.py"], CM, True, 0),
     ("Prozess-Anzahl", ["skripte/prozess_anzahl.py"], ORDNER, False, 0),
     ("RAM-Auslastung", ["skripte/ram_auslastung.py"], ORDNER, False, 0),
+    ("RAM je Prozess", ["skripte/ram_prozesse.py"], ORDNER, False, 0),
     ("Client-Check", ["client_check.py"], CM, False, 0),
     ("Speicher-Warnung", ["skripte/speicher_warnung.py"], ORDNER, True, 0),
     ("Monitor", ["monitor.py"], CM, False, 2000),
     ("Unit-Tests", ["-m", "unittest", "discover", "-s", "tests", "-v"], ORDNER, False, 0),
+    ("Verlauf (Grafik)", ["gui/verlauf.py"], ORDNER, True, 0),
 ]
 
 HINTERGRUND = "#1e1e1e"

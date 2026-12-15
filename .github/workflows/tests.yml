@@ -46,8 +46,11 @@ jobs:
         run: |
           python skripte/prozess_anzahl.py
           python skripte/ram_auslastung.py
+          python skripte/ram_prozesse.py --top 3
           python client-monitoring/client_check.py
           python client-monitoring/client_check.py --json
+          python client-monitoring/monitor.py --help
+          python gui/verlauf.py --help
 
       - name: Testergebnis hochladen
         if: always()

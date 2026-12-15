@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CM = REPO / "client-monitoring"
-ALLE_OK = ["cpu=10", "ram=10", "disk=10", "procs=10"]
+ALLE_OK = ["cpu=10", "ram=10", "disk=10", "procs=10", "ramproc=10"]
 
 
 def freier_port():
@@ -76,7 +76,7 @@ class MonitorZentraleTest(unittest.TestCase):
         self.assertEqual(self.hosts()[0]["gesamt"], "OK")
 
     def test_2_hardlimit_ergibt_exit_2_und_kommt_in_zentrale_an(self):
-        ergebnis = self.monitor("cpu=10", "ram=97", "disk=10", "procs=10")
+        ergebnis = self.monitor("cpu=10", "ram=97", "disk=10", "procs=10", "ramproc=10")
         self.assertEqual(ergebnis.returncode, 2, ergebnis.stderr)
         eintrag = self.hosts()[0]
         self.assertEqual(eintrag["gesamt"], "HARDLIMIT")

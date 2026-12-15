@@ -76,13 +76,13 @@ def bewerte(wert, soft, hard):
     return OK
 
 
-def messe(simuliert):
-    """Liest alle Werte, die ein Limit haben koennen (nicht 'users')."""
+def messe(simuliert, nur=None):
+    """Liest alle Werte, die ein Limit haben koennen (nicht 'users'), oder nur die aus 'nur'."""
     werte = {}
     for name, (_, funktion) in CHECKS.items():
-        if name == "users":
+        if name == "users" or (nur and name not in nur):
             continue
-        werte[name] = simuliert.get(name, funktion())
+        werte[name] = simuliert[name] if name in simuliert else funktion()
     return werte
 
 
@@ -145,7 +145,7 @@ def speichere_status(status):
         log.error("Alarm-Status konnte nicht gespeichert werden: %s", fehler)
 
 
-def pruefe(config, simuliert):
+def pruefe(config, simuliert, nur=None):
     """Eine Pruefrunde. Gibt den schlimmsten Status zurueck."""
     host = socket.gethostname()
     limits = config["limits"]
@@ -164,7 +164,7 @@ def pruefe(config, simuliert):
     status_alt = {} if simuliert else lade_status()
     status_neu = {}
 
-    for name, wert in messe(simuliert).items():
+    for name, wert in messe(simuliert, nur).items():
         if f"{name}_soft" not in limits:
             continue
         soft = limits.getfloat(f"{name}_soft")
@@ -230,6 +230,21 @@ def lies_simulation(eintraege):
     return ergebnis
 
 
+def setze_limits(config, eintraege):
+    """Ueberschreibt Limits aus der INI per Kommandozeile, z. B. ['ram=70:90']."""
+    for eintrag in eintraege:
+        name, _, grenzen = eintrag.partition("=")
+        soft, _, hard = grenzen.partition(":")
+        try:
+            soft, hard = float(soft), float(hard)
+        except ValueError:
+            sys.exit(f"Ungueltiges Limit '{eintrag}' (erwartet z. B. ram=70:90)")
+        if name not in CHECKS or name == "users" or soft >= hard:
+            sys.exit(f"Ungueltiges Limit '{eintrag}' (Name pruefen, Soft muss kleiner als Hard sein)")
+        config["limits"][f"{name}_soft"] = str(soft)
+        config["limits"][f"{name}_hard"] = str(hard)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prueft Client-Werte gegen Soft-/Hardlimits.")
     parser.add_argument("--config", default=str(ORDNER / "monitor.ini"), help="Pfad zur INI-Datei")
@@ -237,20 +252,25 @@ def main():
                         help="Messwert vorgeben, z. B. ram=97 disk=90")
     parser.add_argument("--intervall", type=int, default=0,
                         help="alle N Sekunden wiederholen (0 = nur einmal)")
+    parser.add_argument("--nur", nargs="+", choices=[n for n in CHECKS if n != "users"], metavar="WERT",
+                        help="nur diese Messwerte pruefen, z. B. --nur ram disk")
+    parser.add_argument("--limit", nargs="*", default=[], metavar="WERT=SOFT:HARD",
+                        help="Limits fuer diesen Aufruf setzen, z. B. --limit ram=70:90 disk=80:90")
     args = parser.parse_args()
 
     config = lade_config(args.config)
     richte_log_ein(config)
+    setze_limits(config, args.limit)
     simuliert = lies_simulation(args.simuliere)
     if simuliert:
         log.info("Simulation aktiv: %s", simuliert)
 
     if args.intervall <= 0:
-        sys.exit(pruefe(config, simuliert))
+        sys.exit(pruefe(config, simuliert, args.nur))
 
     try:
         while True:
-            pruefe(config, simuliert)
+            pruefe(config, simuliert, args.nur)
             time.sleep(args.intervall)
     except KeyboardInterrupt:
         log.info("Monitoring beendet")

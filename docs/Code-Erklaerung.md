@@ -11,7 +11,9 @@ Start.bat ──startet──► gui/gui_start.py (GUI)
                           │ startet als eigene Prozesse und zeigt die Ausgaben live:
                           ├── skripte/prozess_anzahl.py     Anzahl laufender Prozesse
                           ├── skripte/ram_auslastung.py     RAM-Werte
+                          ├── skripte/ram_prozesse.py       RAM je Prozess (Messwert 3)
                           ├── skripte/speicher_warnung.py   Speicherplatz C: überwachen (dauerhaft)
+                          ├── gui/verlauf.py                Verlaufsgrafik aus monitor.log
                           ├── tests/  (pytest / unittest)   Unit- und Integrationstests
                           └── client-monitoring/
                               ├── client_check.py       Messwerte (psutil) ◄── importiert von monitor.py
@@ -240,6 +242,47 @@ Auslastung: 38.3 %
 | 9 | `print(f"Belegt:     {ram.used / 1024**3:.2f} GB")` | Gibt den belegten RAM aus. |
 | 10 | `print(f"Auslastung: {ram.percent} %")` | Gibt die RAM-Auslastung in Prozent aus. psutil rechnet sie schon fertig aus. |
 
+
+---
+
+## skripte/ram_prozesse.py (neu, Messwert 3)
+
+**Was macht das Skript?** Zeigt, welche Prozesse wie viel Arbeitsspeicher belegen. Das ist Messwert 3 aus Issue #27. Für die Überwachung mit Soft- und Hardlimit gibt es zusätzlich `ramproc` in `client_check.py`: der RAM-Anteil des größten Prozesses, Limits 30/50 % in `monitor.ini`.
+
+**Test:** `tests/test_messwert3_parameter.py` prüft Sortierung, Kürzung und das Überspringen von Prozessen ohne Zugriffsrechte.
+
+| Zeile | Code | Erklärung |
+|---:|---|---|
+| 1–9 | `"""`<br>`ram_prozesse.py - Messwert 3: welche Prozesse belegen wie viel Arbeitsspeicher?`<br>`Aufruf:`<br>`    py skripte/ram_prozesse.py          # die 10 groessten RAM-Verbraucher`<br>`    py skripte/ram_prozesse.py --top 5  # nur die 5 groessten`<br>`Voraussetzung: pip install psutil`<br>`"""` | Docstring: Zweck (Messwert 3), Aufruf mit und ohne `--top` und die Voraussetzung `psutil`. |
+| 10 | `import argparse` | `argparse` für den Parameter `--top`. |
+| 11 | `import socket` | `socket` für den Hostnamen. |
+| 12 | `from datetime import datetime` | `datetime` für den Zeitstempel. |
+| 14 | `import psutil` | `psutil` liest Prozesse und Speicher aus. |
+| 17 | `def ram_je_prozess(anzahl=10):` | Funktion `ram_je_prozess`: liefert die `anzahl` größten RAM-Verbraucher. |
+| 18 | `    """Gibt die Prozesse mit dem groessten RAM-Anteil zurueck: Liste aus (Name, PID, Prozent, MB)."""` | Docstring mit dem Aufbau eines Eintrags: (Name, PID, Prozent, MB). |
+| 19 | `    liste = []` | Leere Ergebnisliste. |
+| 20 | `    for prozess in psutil.process_iter(["name", "pid", "memory_percent", "memory_info"]):` | `process_iter([...])` geht alle Prozesse durch und liest dabei gleich Name, Prozess-ID, RAM-Anteil in % und Speicherinfo. |
+| 21 | `        info = prozess.info` | Die gelesenen Werte als Dictionary. |
+| 22 | `        if info["memory_percent"] is None or info["memory_info"] is None:` | Fehlen die Speicherwerte, weil Windows den Zugriff auf einen Systemprozess verweigert … |
+| 23 | `            continue  # kein Zugriff (z. B. Systemprozess ohne Rechte)` | … wird der Prozess übersprungen. |
+| 24 | `        mb = info["memory_info"].rss / 1024**2` | `rss` (Resident Set Size) ist der Arbeitsspeicher, den der Prozess wirklich belegt, in Bytes. `/ 1024**2` rechnet in Megabyte um. |
+| 25 | `        liste.append((info["name"] or "(unbekannt)", info["pid"], info["memory_percent"], mb))` | Eintrag als Tupel anhängen. Ein leerer Name wird zu „(unbekannt)“. |
+| 26 | `    liste.sort(key=lambda eintrag: eintrag[2], reverse=True)` | Sortiert nach dem RAM-Anteil (drittes Feld, Index 2), größter zuerst (`reverse=True`). `lambda` ist eine kleine namenlose Funktion, die sagt, wonach sortiert wird. |
+| 27 | `    return liste[:anzahl]` | Gibt nur die ersten `anzahl` Einträge zurück (*Slicing*). |
+| 30 | `def main():` | Hauptprogramm. |
+| 31 | `    parser = argparse.ArgumentParser(description="Zeigt, welche Prozesse wie viel RAM belegen (Messwert 3).")` | Parser mit Beschreibung für `-h`. |
+| 32 | `    parser.add_argument("--top", type=int, default=10, help="wie viele Prozesse angezeigt werden")` | Parameter `--top`: wie viele Prozesse angezeigt werden, Standard 10. |
+| 33 | `    args = parser.parse_args()` | Parameter einlesen. |
+| 35 | `    ram = psutil.virtual_memory()` | RAM-Gesamtwerte für die Kopfzeile. |
+| 36 | `    zeit = datetime.now().strftime("%Y-%m-%d %H:%M:%S")` | Aktuelle Zeit als Text. |
+| 37 | `    print(f"[{zeit}] Host: {socket.gethostname()}")` | Kopfzeile mit Zeit und Hostname. |
+| 38 | `    print(f"RAM gesamt: {ram.total / 1024**3:.1f} GB, belegt: {ram.percent} %\n")` | Gesamter RAM in GB und Auslastung in %. `\n` erzeugt eine Leerzeile. |
+| 39 | `    print(f"Top {args.top} Prozesse nach RAM-Anteil:")` | Überschrift der Liste. |
+| 40 | `    print(f"  {'RAM %':>6}  {'MB':>8}  {'PID':>7}  Name")` | Spaltenköpfe. `:>6` richtet rechtsbündig auf 6 Zeichen aus, damit die Spalten untereinander stehen. |
+| 41 | `    for name, pid, prozent, mb in ram_je_prozess(args.top):` | Für jeden der größten Prozesse: |
+| 42 | `        print(f"  {prozent:6.1f}  {mb:8.0f}  {pid:7}  {name}")` | Eine Zeile mit RAM-Anteil (eine Nachkommastelle), MB (ohne Komma), PID und Name. |
+| 45 | `if __name__ == "__main__":` | Nur bei direktem Start (nicht beim Import durch den Test) … |
+| 46 | `    main()` | … das Hauptprogramm ausführen. |
 ---
 
 ## client-monitoring/client_check.py
@@ -281,29 +324,33 @@ Auslastung: 38.3 %
 | 39 | `def process_count():` | Definiert die Funktion `process_count`. |
 | 40 | `    """Anzahl der laufenden Prozesse."""` | Docstring der Funktion. |
 | 41 | `    return len(psutil.pids())` | `psutil.pids()` liefert eine Liste mit allen Prozess-IDs (PIDs), `len()` zählt sie. Das Ergebnis ist die Anzahl laufender Prozesse. |
-| 44 | `def logged_in_users():` | Definiert die Funktion `logged_in_users`. |
-| 45 | `    """Namen der angemeldeten Benutzer (ohne Doppelte)."""` | Docstring der Funktion. |
-| 46 | `    return sorted({u.name for u in psutil.users()})` | `psutil.users()` liefert alle Anmeldesitzungen. Die *Set Comprehension* `{u.name for u in …}` sammelt die Namen ohne Doppelte, `sorted()` macht daraus eine sortierte Liste. |
-| 49–55 | `CHECKS = {`<br>`    "cpu": ("CPU-Auslastung in %", cpu_percent),`<br>`    "disk": ("Plattenplatz belegt in %", disk_percent),`<br>`    "ram": ("Arbeitsspeicher belegt in %", ram_percent),`<br>`    "procs": ("Anzahl laufender Prozesse", process_count),`<br>`    "users": ("Angemeldete Benutzer", logged_in_users),`<br>`}` | Das Dictionary `CHECKS` ordnet jedem Kurznamen (Schlüssel) ein Paar aus Anzeigetext und Funktion zu. Die Funktion steht **ohne** Klammern da, wird hier also nur hinterlegt, nicht aufgerufen. `monitor.py` benutzt dieses Dictionary ebenfalls. |
-| 58 | `def main():` | Definiert das Hauptprogramm. |
-| 59–61 | `    parser = argparse.ArgumentParser(`<br>`        description="Liest Messwerte eines Clients aus (PoC fuer LF8 Szenario B)."`<br>`    )` | Erzeugt den Parser für die Kommandozeile mit einer Beschreibung für die Hilfe (`-h`). |
-| 62–65 | `    parser.add_argument(`<br>`        "-c", "--check", choices=list(CHECKS) + ["all"], default="all",`<br>`        help="welcher Wert gelesen wird (Standard: all)",`<br>`    )` | Parameter `-c` / `--check`: Erlaubt sind nur die Schlüssel aus `CHECKS` oder „all“. Standard ist „all“. |
-| 66 | `    parser.add_argument("--json", action="store_true", help="Ausgabe als JSON")` | Parameter `--json`: ein Schalter. Ist er angegeben, wird `args.json` True. |
-| 67 | `    args = parser.parse_args()` | Liest die tatsächlich übergebenen Parameter ein. |
-| 69 | `    namen = list(CHECKS) if args.check == "all" else [args.check]` | Legt fest, welche Werte gemessen werden: bei „all“ alle Schlüssel, sonst nur der eine. |
-| 70 | `    werte = {name: CHECKS[name][1]() for name in namen}` | *Dict Comprehension*: Für jeden Namen wird die hinterlegte Funktion aufgerufen (`CHECKS[name][1]()`), das Ergebnis landet in `werte`. |
-| 72 | `    if args.json:` | Wurde `--json` angegeben … |
-| 73–77 | `        print(json.dumps({`<br>`            "zeit": datetime.now().isoformat(timespec="seconds"),`<br>`            "host": socket.gethostname(),`<br>`            "werte": werte,`<br>`        }, ensure_ascii=False))` | … wird ein Dictionary mit Zeit, Hostname und Messwerten als JSON-Text ausgegeben. `ensure_ascii=False` lässt Umlaute lesbar. |
-| 78 | `        return` | `return` beendet die Funktion. Die normale Textausgabe darunter entfällt dann. |
-| 80 | `    print(f"{datetime.now():%Y-%m-%d %H:%M} Host: {socket.gethostname()}")` | Kopfzeile der Textausgabe mit Datum, Uhrzeit und Hostname. |
-| 81 | `    for name in namen:` | Schleife über alle gemessenen Namen. |
-| 82 | `        text, _ = CHECKS[name]` | Holt den Anzeigetext. Die Funktion wird mit `_` verworfen, weil sie hier nicht gebraucht wird. |
-| 83 | `        wert = werte[name]` | Holt den gemessenen Wert. |
-| 84 | `        if isinstance(wert, list):` | Ist der Wert eine Liste (das gilt nur für die Benutzer) … |
-| 85 | `            wert = ", ".join(wert) or "(keine)"` | … wird sie zu einem Text mit Kommas verbunden. Bei einer leeren Liste wird „(keine)“ angezeigt. |
-| 86 | `        print(f"  {text}: {wert}")` | Gibt Text und Wert eingerückt aus. |
-| 89 | `if __name__ == "__main__":` | Startet `main()` nur bei direktem Aufruf, nicht beim Import durch `monitor.py`. |
-| 90 | `    main()` | Aufruf des Hauptprogramms. |
+| 44 | `def ram_top_process():` | Funktion `ram_top_process`: **Messwert 3 (#27)**. |
+| 45 | `    """RAM-Anteil des groessten Prozesses in Prozent (Messwert 3)."""` | Docstring. |
+| 46 | `    anteile = (p.info["memory_percent"] or 0 for p in psutil.process_iter(["memory_percent"]))` | *Generator-Ausdruck*: Für jeden Prozess wird sein RAM-Anteil in Prozent geholt (`memory_percent`). Ist er bei einem Systemprozess ohne Zugriffsrechte `None`, zählt er als 0 (`or 0`). |
+| 47 | `    return round(max(anteile, default=0), 1)` | `max(..., default=0)` liefert den größten Anteil, also den größten RAM-Verbraucher. `default=0` verhindert einen Fehler bei leerer Liste. `round(…, 1)` rundet auf eine Nachkommastelle. |
+| 50 | `def logged_in_users():` | Definiert die Funktion `logged_in_users`. |
+| 51 | `    """Namen der angemeldeten Benutzer (ohne Doppelte)."""` | Docstring der Funktion. |
+| 52 | `    return sorted({u.name for u in psutil.users()})` | `psutil.users()` liefert alle Anmeldesitzungen. Die *Set Comprehension* `{u.name for u in …}` sammelt die Namen ohne Doppelte, `sorted()` macht daraus eine sortierte Liste. |
+| 55–62 | `CHECKS = {`<br>`    "cpu": ("CPU-Auslastung in %", cpu_percent),`<br>`    "disk": ("Plattenplatz belegt in %", disk_percent),`<br>`    "ram": ("Arbeitsspeicher belegt in %", ram_percent),`<br>`    "procs": ("Anzahl laufender Prozesse", process_count),`<br>`    "ramproc": ("Groesster RAM-Verbraucher in %", ram_top_process),`<br>`    "users": ("Angemeldete Benutzer", logged_in_users),`<br>`}` | Das Dictionary `CHECKS` ordnet jedem Kurznamen (Schlüssel) ein Paar aus Anzeigetext und Funktion zu. Die Funktion steht **ohne** Klammern da, wird hier also nur hinterlegt, nicht aufgerufen. Neu ist `"ramproc"` für Messwert 3. `monitor.py` benutzt dieses Dictionary ebenfalls, und damit kann der neue Wert automatisch mit Limits geprüft werden. |
+| 65 | `def main():` | Definiert das Hauptprogramm. |
+| 66–68 | `    parser = argparse.ArgumentParser(`<br>`        description="Liest Messwerte eines Clients aus (PoC fuer LF8 Szenario B)."`<br>`    )` | Erzeugt den Parser für die Kommandozeile mit einer Beschreibung für die Hilfe (`-h`). |
+| 69–72 | `    parser.add_argument(`<br>`        "-c", "--check", choices=list(CHECKS) + ["all"], default="all",`<br>`        help="welcher Wert gelesen wird (Standard: all)",`<br>`    )` | Parameter `-c` / `--check`: Erlaubt sind nur die Schlüssel aus `CHECKS` oder „all“. Standard ist „all“. |
+| 73 | `    parser.add_argument("--json", action="store_true", help="Ausgabe als JSON")` | Parameter `--json`: ein Schalter. Ist er angegeben, wird `args.json` True. |
+| 74 | `    args = parser.parse_args()` | Liest die tatsächlich übergebenen Parameter ein. |
+| 76 | `    namen = list(CHECKS) if args.check == "all" else [args.check]` | Legt fest, welche Werte gemessen werden: bei „all“ alle Schlüssel, sonst nur der eine. |
+| 77 | `    werte = {name: CHECKS[name][1]() for name in namen}` | *Dict Comprehension*: Für jeden Namen wird die hinterlegte Funktion aufgerufen (`CHECKS[name][1]()`), das Ergebnis landet in `werte`. |
+| 79 | `    if args.json:` | Wurde `--json` angegeben … |
+| 80–84 | `        print(json.dumps({`<br>`            "zeit": datetime.now().isoformat(timespec="seconds"),`<br>`            "host": socket.gethostname(),`<br>`            "werte": werte,`<br>`        }, ensure_ascii=False))` | … wird ein Dictionary mit Zeit, Hostname und Messwerten als JSON-Text ausgegeben. `ensure_ascii=False` lässt Umlaute lesbar. |
+| 85 | `        return` | `return` beendet die Funktion. Die normale Textausgabe darunter entfällt dann. |
+| 87 | `    print(f"{datetime.now():%Y-%m-%d %H:%M} Host: {socket.gethostname()}")` | Kopfzeile der Textausgabe mit Datum, Uhrzeit und Hostname. |
+| 88 | `    for name in namen:` | Schleife über alle gemessenen Namen. |
+| 89 | `        text, _ = CHECKS[name]` | Holt den Anzeigetext. Die Funktion wird mit `_` verworfen, weil sie hier nicht gebraucht wird. |
+| 90 | `        wert = werte[name]` | Holt den gemessenen Wert. |
+| 91 | `        if isinstance(wert, list):` | Ist der Wert eine Liste (das gilt nur für die Benutzer) … |
+| 92 | `            wert = ", ".join(wert) or "(keine)"` | … wird sie zu einem Text mit Kommas verbunden. Bei einer leeren Liste wird „(keine)“ angezeigt. |
+| 93 | `        print(f"  {text}: {wert}")` | Gibt Text und Wert eingerückt aus. |
+| 96 | `if __name__ == "__main__":` | Startet `main()` nur bei direktem Aufruf, nicht beim Import durch `monitor.py`. |
+| 97 | `    main()` | Aufruf des Hauptprogramms. |
 
 ---
 
@@ -368,13 +415,13 @@ Auslastung: 38.3 %
 | 74 | `    if wert >= soft:` | Sonst: Ist er mindestens so groß wie das Softlimit … |
 | 75 | `        return SOFT` | … wird SOFT zurückgegeben. |
 | 76 | `    return OK` | Sonst ist alles OK. |
-| 79 | `def messe(simuliert):` | Funktion `messe`: liest alle Messwerte. Der Parameter `simuliert` enthält vorgegebene Testwerte. |
-| 80 | `    """Liest alle Werte, die ein Limit haben koennen (nicht 'users')."""` | Docstring. |
+| 79 | `def messe(simuliert, nur=None):` | Funktion `messe`: liest alle Messwerte. `simuliert` enthält vorgegebene Testwerte, `nur` optional die Namen der Werte, die gemessen werden sollen (#24, Parameter `--nur`). |
+| 80 | `    """Liest alle Werte, die ein Limit haben koennen (nicht 'users'), oder nur die aus 'nur'."""` | Docstring. |
 | 81 | `    werte = {}` | Leeres Dictionary für die Ergebnisse. |
 | 82 | `    for name, (_, funktion) in CHECKS.items():` | Läuft über alle Einträge aus `CHECKS`. `(_, funktion)` entpackt das Paar und verwirft den Anzeigetext. |
-| 83 | `        if name == "users":` | Die Benutzerliste hat keine Grenzwerte … |
+| 83 | `        if name == "users" or (nur and name not in nur):` | Übersprungen werden die Benutzerliste (sie hat keine Grenzwerte) und, falls `nur` gesetzt ist, alle Werte, die nicht ausgewählt wurden … |
 | 84 | `            continue` | … also wird sie mit `continue` übersprungen. |
-| 85 | `        werte[name] = simuliert.get(name, funktion())` | Gibt es einen simulierten Wert, wird er genommen, sonst wird gemessen. **Achtung:** `funktion()` wird trotzdem immer aufgerufen, weil Python das Argument von `.get()` vor dem Aufruf auswertet. Bei der CPU kostet das 1 Sekunde. |
+| 85 | `        werte[name] = simuliert[name] if name in simuliert else funktion()` | Gibt es einen simulierten Wert, wird er genommen, sonst wird gemessen. Anders als früher (`simuliert.get(name, funktion())`) wird die Messfunktion jetzt **nur** aufgerufen, wenn sie gebraucht wird. Das spart z. B. bei der CPU 1 Sekunde pro Simulation. |
 | 86 | `    return werte` | Gibt alle Werte zurück. |
 | 89 | `def sende_mail(config, betreff, zeilen, art="Alarm"):` | Funktion `sende_mail`: verschickt eine Alarm- oder Entwarnungs-Mail. |
 | 90 | `    """Schickt eine Mail per SMTP. Gibt True zurueck, wenn sie raus ist."""` | Docstring. |
@@ -422,7 +469,7 @@ Auslastung: 38.3 %
 | 143 | `        STATUS_DATEI.write_text(json.dumps(status), encoding="utf-8")` | Dictionary als JSON in die Datei schreiben. |
 | 144 | `    except OSError as fehler:` | Bei einem Schreibfehler … |
 | 145 | `        log.error("Alarm-Status konnte nicht gespeichert werden: %s", fehler)` | … wird nur ein Fehler geloggt. |
-| 148 | `def pruefe(config, simuliert):` | Funktion `pruefe`: eine komplette Prüfrunde. Das ist das Herzstück. |
+| 148 | `def pruefe(config, simuliert, nur=None):` | Funktion `pruefe`: eine komplette Prüfrunde. Das ist das Herzstück. Mit `nur` wird die Auswahl aus `--nur` an `messe` weitergereicht. |
 | 149 | `    """Eine Pruefrunde. Gibt den schlimmsten Status zurueck."""` | Docstring. |
 | 150 | `    host = socket.gethostname()` | Hostname des Rechners. |
 | 151 | `    limits = config["limits"]` | Abschnitt `[limits]` aus der INI-Datei. |
@@ -436,7 +483,7 @@ Auslastung: 38.3 %
 | 163 | `    jetzt = time.time()` | Aktuelle Zeit in Sekunden seit 1970 (Unix-Zeit). |
 | 164 | `    status_alt = {} if simuliert else lade_status()` | Alter Status aus der Datei. Bei einer Simulation wird er ignoriert (leeres Dictionary). |
 | 165 | `    status_neu = {}` | Neuer Status, der am Ende gespeichert wird. |
-| 167 | `    for name, wert in messe(simuliert).items():` | Schleife über alle Messwerte (Name und Wert). |
+| 167 | `    for name, wert in messe(simuliert, nur).items():` | Schleife über alle gemessenen bzw. ausgewählten Messwerte (Name und Wert). |
 | 168 | `        if f"{name}_soft" not in limits:` | Gibt es für den Wert kein Limit in der INI-Datei … |
 | 169 | `            continue` | … wird er übersprungen. |
 | 170 | `        soft = limits.getfloat(f"{name}_soft")` | Softlimit lesen (als Kommazahl). |
@@ -486,27 +533,43 @@ Auslastung: 38.3 %
 | 228 | `            sys.exit(f"Ungueltige Simulation: {eintrag} (Beispiel: ram=97)")` | … bricht das Programm mit einer Fehlermeldung ab. |
 | 229 | `        ergebnis[name] = float(wert)` | Sonst wird der Wert als Kommazahl gespeichert. |
 | 230 | `    return ergebnis` | Gibt die Simulationswerte zurück. |
-| 233 | `def main():` | Hauptprogramm. |
-| 234 | `    parser = argparse.ArgumentParser(description="Prueft Client-Werte gegen Soft-/Hardlimits.")` | Parser mit Beschreibung. |
-| 235 | `    parser.add_argument("--config", default=str(ORDNER / "monitor.ini"), help="Pfad zur INI-Datei")` | Parameter `--config`: Pfad zur INI-Datei, Standard ist `monitor.ini` neben dem Skript. |
-| 236–237 | `    parser.add_argument("--simuliere", nargs="*", default=[], metavar="WERT=ZAHL",`<br>`                        help="Messwert vorgeben, z. B. ram=97 disk=90")` | Parameter `--simuliere`: beliebig viele Werte (`nargs="*"`), z. B. `ram=97 disk=90`. |
-| 238–239 | `    parser.add_argument("--intervall", type=int, default=0,`<br>`                        help="alle N Sekunden wiederholen (0 = nur einmal)")` | Parameter `--intervall`: ganze Zahl in Sekunden. 0 heißt nur einmal prüfen. |
-| 240 | `    args = parser.parse_args()` | Parameter einlesen. |
-| 242 | `    config = lade_config(args.config)` | Konfiguration laden. |
-| 243 | `    richte_log_ein(config)` | Logging einrichten. |
-| 244 | `    simuliert = lies_simulation(args.simuliere)` | Simulationswerte umwandeln. |
-| 245 | `    if simuliert:` | Gibt es welche … |
-| 246 | `        log.info("Simulation aktiv: %s", simuliert)` | … wird das geloggt. |
-| 248 | `    if args.intervall <= 0:` | Ist kein Intervall angegeben … |
-| 249 | `        sys.exit(pruefe(config, simuliert))` | … läuft genau eine Runde, und ihr Ergebnis (0/1/2) wird als Exit-Code zurückgegeben. Das ist wichtig für die Aufgabenplanung und andere Skripte. |
-| 251 | `    try:` | Sonst: Dauerbetrieb. |
-| 252 | `        while True:` | Endlosschleife: |
-| 253 | `            pruefe(config, simuliert)` | Prüfrunde … |
-| 254 | `            time.sleep(args.intervall)` | … dann `intervall` Sekunden warten. |
-| 255 | `    except KeyboardInterrupt:` | Bei Strg + C … |
-| 256 | `        log.info("Monitoring beendet")` | … wird sauber beendet und das ins Log geschrieben. |
-| 259 | `if __name__ == "__main__":` | Startet `main()` nur bei direktem Aufruf. |
-| 260 | `    main()` | Aufruf. |
+| 233 | `def setze_limits(config, eintraege):` | Funktion `setze_limits` (#24): überschreibt Limits aus `monitor.ini` für diesen einen Aufruf, z. B. `--limit ram=70:90`. Die Datei selbst wird nicht verändert. |
+| 234 | `    """Ueberschreibt Limits aus der INI per Kommandozeile, z. B. ['ram=70:90']."""` | Docstring. |
+| 235 | `    for eintrag in eintraege:` | Für jeden Eintrag wie „ram=70:90“: |
+| 236 | `        name, _, grenzen = eintrag.partition("=")` | `partition("=")` teilt in Name („ram“) und Grenzen („70:90“). |
+| 237 | `        soft, _, hard = grenzen.partition(":")` | `partition(":")` teilt die Grenzen in Soft („70“) und Hard („90“). |
+| 238 | `        try:` | Versuchen: |
+| 239 | `            soft, hard = float(soft), float(hard)` | Beide Texte in Kommazahlen umwandeln. |
+| 240 | `        except ValueError:` | Klappt das nicht (z. B. „ram=70“ ohne Hardlimit) … |
+| 241 | `            sys.exit(f"Ungueltiges Limit '{eintrag}' (erwartet z. B. ram=70:90)")` | … bricht das Programm mit einer verständlichen Meldung ab. |
+| 242 | `        if name not in CHECKS or name == "users" or soft >= hard:` | Unbekannter Name, „users“ oder Softlimit nicht kleiner als Hardlimit … |
+| 243 | `            sys.exit(f"Ungueltiges Limit '{eintrag}' (Name pruefen, Soft muss kleiner als Hard sein)")` | … ergibt ebenfalls einen Abbruch mit Meldung. |
+| 244 | `        config["limits"][f"{name}_soft"] = str(soft)` | Softlimit in die geladene Konfiguration schreiben (nur im Arbeitsspeicher). `configparser` speichert Werte als Text, deshalb `str()`. |
+| 245 | `        config["limits"][f"{name}_hard"] = str(hard)` | Hardlimit ebenso. |
+| 248 | `def main():` | Hauptprogramm. |
+| 249 | `    parser = argparse.ArgumentParser(description="Prueft Client-Werte gegen Soft-/Hardlimits.")` | Parser mit Beschreibung. |
+| 250 | `    parser.add_argument("--config", default=str(ORDNER / "monitor.ini"), help="Pfad zur INI-Datei")` | Parameter `--config`: Pfad zur INI-Datei, Standard ist `monitor.ini` neben dem Skript. |
+| 251–252 | `    parser.add_argument("--simuliere", nargs="*", default=[], metavar="WERT=ZAHL",`<br>`                        help="Messwert vorgeben, z. B. ram=97 disk=90")` | Parameter `--simuliere`: beliebig viele Werte (`nargs="*"`), z. B. `ram=97 disk=90`. |
+| 253–254 | `    parser.add_argument("--intervall", type=int, default=0,`<br>`                        help="alle N Sekunden wiederholen (0 = nur einmal)")` | Parameter `--intervall`: ganze Zahl in Sekunden. 0 heißt nur einmal prüfen. |
+| 255–256 | `    parser.add_argument("--nur", nargs="+", choices=[n for n in CHECKS if n != "users"], metavar="WERT",`<br>`                        help="nur diese Messwerte pruefen, z. B. --nur ram disk")` | Parameter `--nur` (#24): ein oder mehrere Messwerte (`nargs="+"`). Erlaubt sind nur die Namen aus `CHECKS` außer „users“, Tippfehler lehnt argparse also selbst ab. Beispiel: `--nur ram disk`. |
+| 257–258 | `    parser.add_argument("--limit", nargs="*", default=[], metavar="WERT=SOFT:HARD",`<br>`                        help="Limits fuer diesen Aufruf setzen, z. B. --limit ram=70:90 disk=80:90")` | Parameter `--limit` (#24): beliebig viele Einträge im Format `WERT=SOFT:HARD`, z. B. `--limit ram=70:90 disk=80:90`. |
+| 259 | `    args = parser.parse_args()` | Parameter einlesen. |
+| 261 | `    config = lade_config(args.config)` | Konfiguration laden. |
+| 262 | `    richte_log_ein(config)` | Logging einrichten. |
+| 263 | `    setze_limits(config, args.limit)` | Wendet die Limits aus `--limit` auf die Konfiguration an, bevor geprüft wird. |
+| 264 | `    simuliert = lies_simulation(args.simuliere)` | Simulationswerte umwandeln. |
+| 265 | `    if simuliert:` | Gibt es welche … |
+| 266 | `        log.info("Simulation aktiv: %s", simuliert)` | … wird das geloggt. |
+| 268 | `    if args.intervall <= 0:` | Ist kein Intervall angegeben … |
+| 269 | `        sys.exit(pruefe(config, simuliert, args.nur))` | … läuft genau eine Runde (nur mit den Werten aus `--nur`, falls angegeben). Ihr Ergebnis (0/1/2) wird als Exit-Code zurückgegeben. Das ist wichtig für die Aufgabenplanung und andere Skripte. |
+| 271 | `    try:` | Sonst: Dauerbetrieb. |
+| 272 | `        while True:` | Endlosschleife: |
+| 273 | `            pruefe(config, simuliert, args.nur)` | Prüfrunde (mit derselben Auswahl) … |
+| 274 | `            time.sleep(args.intervall)` | … dann `intervall` Sekunden warten. |
+| 275 | `    except KeyboardInterrupt:` | Bei Strg + C … |
+| 276 | `        log.info("Monitoring beendet")` | … wird sauber beendet und das ins Log geschrieben. |
+| 279 | `if __name__ == "__main__":` | Startet `main()` nur bei direktem Aufruf. |
+| 280 | `    main()` | Aufruf. |
 
 ---
 
@@ -700,9 +763,9 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 
 | Baustein | Wo im Code | Aufgabe |
 |---|---|---|
-| Liste `SKRIPTE` | Zeilen 24–32 | Name, Befehl, Ordner, dauerhaft ja/nein, Startverzögerung. Ein neues Skript kommt mit **einer** Zeile dazu, der Rest des Codes bleibt gleich (datengetrieben). |
-| Klasse `App` | ab Zeile 125 | Das Hauptfenster: obere Leiste (Alle starten/stoppen, Speichern), Reiterleiste (`ttk.Notebook`), Reiter „Gesamt“, Warteschlange, Fehleranzeige. |
-| Klasse `SkriptTab` | ab Zeile 40 | Ein Reiter pro Skript: Buttons, Statusfeld, Textfeld und der laufende Prozess. Sieben Objekte dieser Klasse, eins pro Eintrag in `SKRIPTE`. |
+| Liste `SKRIPTE` | Zeilen 24–34 | Name, Befehl, Ordner, dauerhaft ja/nein, Startverzögerung. Ein neues Skript kommt mit **einer** Zeile dazu, der Rest des Codes bleibt gleich (datengetrieben). |
+| Klasse `App` | ab Zeile 127 | Das Hauptfenster: obere Leiste (Alle starten/stoppen, Speichern), Reiterleiste (`ttk.Notebook`), Reiter „Gesamt“, Warteschlange, Fehleranzeige. |
+| Klasse `SkriptTab` | ab Zeile 42 | Ein Reiter pro Skript: Buttons, Statusfeld, Textfeld und der laufende Prozess. Sieben Objekte dieser Klasse, eins pro Eintrag in `SKRIPTE`. |
 | `subprocess.Popen` | `start()` | Startet das Skript mit demselben Python (`sys.executable`) und `-u` (ungepuffert), damit jede Zeile sofort ankommt. stdout und stderr laufen in eine Pipe, Konsolenfenster gibt es keine. |
 | Lese-Thread | `lies_ausgabe()` | Das Lesen aus der Pipe **blockiert**, bis eine Zeile kommt. Im Hauptthread würde das Fenster einfrieren. Deshalb bekommt jedes Skript einen eigenen Hintergrund-Thread (`daemon=True`). |
 | `queue.Queue` | `App.__init__` | tkinter darf nur aus dem Hauptthread verändert werden. Die Threads schreiben daher nie ins Fenster, sondern legen Zeilen in die Warteschlange. |
@@ -732,149 +795,190 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 | 20 | `ORDNER = Path(__file__).resolve().parent.parent  # Hauptordner des Repos` | Hauptordner des Repos. Die GUI liegt in `gui/`, deshalb geht `.parent.parent` zwei Ebenen nach oben (Datei → `gui/` → Repo). |
 | 21 | `CM = ORDNER / "client-monitoring"` | Unterordner `client-monitoring`. |
 | 22 | `SUCHPFAD = os.pathsep.join(str(ORDNER / p) for p in ("skripte", "client-monitoring", "client-monitoring/zentrale"))` | Suchpfad für Python-Module (`PYTHONPATH`): die Ordner `skripte`, `client-monitoring` und `client-monitoring/zentrale`. `os.pathsep` ist das Trennzeichen des Betriebssystems (`;` unter Windows, `:` unter Linux). So finden die Tests die Skripte per `import`. |
-| 24–32 | `SKRIPTE = [`<br>`    ("Zentrale (Server)", ["zentrale/zentrale.py"], CM, True, 0),`<br>`    ("Prozess-Anzahl", ["skripte/prozess_anzahl.py"], ORDNER, False, 0),`<br>`    ("RAM-Auslastung", ["skripte/ram_auslastung.py"], ORDNER, False, 0),`<br>`    ("Client-Check", ["client_check.py"], CM, False, 0),`<br>`    ("Speicher-Warnung", ["skripte/speicher_warnung.py"], ORDNER, True, 0),`<br>`    ("Monitor", ["monitor.py"], CM, False, 2000),`<br>`    ("Unit-Tests", ["-m", "unittest", "discover", "-s", "tests", "-v"], ORDNER, False, 0),`<br>`]` | Liste aller Skripte. Jeder Eintrag enthält: Anzeigename, Befehl (ohne Python davor), Arbeitsordner, ob das Skript dauerhaft läuft und die Wartezeit beim „Alle starten“. Die Zentrale steht vorn, damit sie läuft, bevor der Monitor (2000 ms später) seine Werte schickt. Die Unit-Tests starten über `python -m unittest -v`. |
-| 34 | `HINTERGRUND = "#1e1e1e"` | Hintergrundfarbe der Textfelder (dunkel wie in VS Code). |
-| 35 | `SCHRIFT = "#d4d4d4"` | Schriftfarbe. |
-| 36–37 | `FARBEN = {"bereit": "#808080", "läuft": "#3794ff", "fertig": "#4ec9b0",`<br>`          "Fehler": "#f14c4c", "gestoppt": "#cca700"}` | Farben der Statusanzeige: grau = bereit, blau = läuft, grün = fertig, rot = Fehler, gelb = gestoppt bzw. Softlimit. |
-| 40 | `class SkriptTab:` | Klasse `SkriptTab`: ein Reiter für ein Skript. |
-| 41 | `    """Ein Reiter mit Buttons, Statusanzeige und Ausgabefeld fuer ein Skript."""` | Docstring. |
-| 43 | `    def __init__(self, app, name, befehl, ordner, dauerhaft):` | Konstruktor: wird beim Erstellen eines Reiters aufgerufen. |
-| 44 | `        self.app = app` | Merkt sich das Hauptfenster-Objekt. |
-| 45 | `        self.name = name` | Anzeigename. |
-| 46 | `        self.befehl = befehl` | Befehl. |
-| 47 | `        self.ordner = ordner` | Arbeitsordner. |
-| 48 | `        self.dauerhaft = dauerhaft` | Ob das Skript dauerhaft läuft. |
-| 49 | `        self.prozess = None` | Noch kein laufender Prozess. |
-| 50 | `        self.gestoppt = False` | Merker: Wurde das Skript vom Benutzer gestoppt? |
-| 52 | `        self.rahmen = ttk.Frame(app.reiter)` | Rahmen (Frame) als Inhalt des Reiters. |
-| 53 | `        leiste = ttk.Frame(self.rahmen)` | Leiste für die Buttons. |
-| 54 | `        leiste.pack(fill="x", padx=6, pady=6)` | Leiste oben einfügen, über die volle Breite. |
-| 55 | `        ttk.Button(leiste, text="▶ Start", command=self.start).pack(side="left")` | Button „Start“: ruft beim Klick `self.start` auf. |
-| 56 | `        ttk.Button(leiste, text="■ Stopp", command=self.stopp).pack(side="left", padx=4)` | Button „Stopp“. |
-| 57 | `        ttk.Button(leiste, text="Leeren", command=self.leeren).pack(side="left")` | Button „Leeren“: löscht das Ausgabefeld. |
-| 58 | `        if name.startswith("Zentrale"):` | Nur beim Reiter der Zentrale … |
-| 59–60 | `            ttk.Button(leiste, text="Im Browser öffnen",`<br>`                       command=lambda: webbrowser.open("http://localhost:8000")).pack(side="left", padx=4)` | … gibt es zusätzlich den Button „Im Browser öffnen“ für http://localhost:8000. `lambda` erzeugt eine kleine namenlose Funktion. |
-| 61 | `        art = "läuft dauerhaft bis Stopp" if dauerhaft else "läuft einmal durch"` | Text, ob das Skript einmal oder dauerhaft läuft. |
-| 62 | `        ttk.Label(leiste, text=f"{' '.join(befehl)}  ({art})").pack(side="left", padx=10)` | Zeigt den Befehl und diesen Text als Beschriftung an. |
-| 63 | `        self.status = tk.Label(leiste, text="bereit", fg="white", bg=FARBEN["bereit"], width=16)` | Statusanzeige (farbiges Feld, anfangs „bereit“). |
-| 64 | `        self.status.pack(side="right")` | Statusanzeige rechts einfügen. |
-| 66 | `        self.text = app.neues_textfeld(self.rahmen)` | Ausgabefeld erzeugen. |
-| 67 | `        app.reiter.add(self.rahmen, text=f"● {name}")` | Reiter mit dem Namen in die Reiterleiste einfügen. |
-| 69 | `    def setze_status(self, text, farbe):` | Methode `setze_status`: ändert Text und Farbe der Statusanzeige. |
-| 70 | `        self.status.config(text=text, bg=FARBEN[farbe])` | Text und Hintergrundfarbe setzen. |
-| 71 | `        index = self.app.reiter.index(self.rahmen)` | Position dieses Reiters ermitteln. |
-| 72 | `        self.app.reiter.tab(index, text=f"{'▶' if farbe == 'läuft' else '●'} {self.name}")` | Reitertitel anpassen: ▶ während das Skript läuft, sonst ●. |
-| 74 | `    def start(self):` | Methode `start`: startet das Skript. |
-| 75 | `        if self.prozess and self.prozess.poll() is None:` | Läuft der Prozess noch (`poll()` gibt `None` zurück, solange er läuft) … |
-| 76 | `            return  # laeuft schon` | … wird nichts getan, damit es nicht doppelt startet. |
-| 77 | `        self.gestoppt = False` | Merker zurücksetzen. |
-| 78 | `        befehl = [sys.executable, "-u", *self.befehl]  # -u: Ausgabe sofort, nicht gepuffert` | Befehl zusammenbauen: Python-Interpreter, `-u` (unbuffered, damit jede Ausgabe sofort ankommt) und der Skriptbefehl. `*` entpackt die Liste. |
-| 79 | `        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONPATH": SUCHPFAD}` | Umgebungsvariablen kopieren, UTF-8 erzwingen (damit Umlaute korrekt ankommen) und `PYTHONPATH` auf den Suchpfad aus Zeile 22 setzen. |
-| 80 | `        extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}` | Unter Windows kein zusätzliches schwarzes Konsolenfenster öffnen (`CREATE_NO_WINDOW`). |
-| 81 | `        self.app.schreibe(self, f"=== {datetime.now():%H:%M:%S} Start: {' '.join(self.befehl)} ===\n")` | Startzeile in die Ausgabe schreiben. |
-| 82 | `        try:` | Fehler abfangen: |
-| 83–86 | `            self.prozess = subprocess.Popen(`<br>`                befehl, cwd=self.ordner, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,`<br>`                stdin=subprocess.DEVNULL, env=umgebung, text=True, encoding="utf-8",`<br>`                errors="replace", **extra)` | Startet das Skript als eigenen Prozess (`Popen`). Die normale Ausgabe (stdout) und die Fehlerausgabe (stderr) landen gemeinsam in einer Pipe, die Eingabe ist abgeschaltet (`DEVNULL`), der Text wird als UTF-8 gelesen. |
-| 87 | `        except OSError as fehler:` | Kann das Programm nicht gestartet werden … |
-| 88 | `            self.app.schreibe(self, f"Start fehlgeschlagen: {fehler}\n")` | … wird die Fehlermeldung ausgegeben … |
-| 89 | `            self.setze_status("Fehler", "Fehler")` | … der Status auf Fehler gesetzt … |
-| 90 | `            return` | … und abgebrochen. |
-| 91 | `        self.setze_status("läuft", "läuft")` | Status „läuft“ (blau). |
-| 92 | `        threading.Thread(target=self.lies_ausgabe, daemon=True).start()` | Startet einen Hintergrund-Thread, der die Ausgabe liest. `daemon=True` beendet ihn automatisch mit der GUI. |
-| 94 | `    def lies_ausgabe(self):` | Methode `lies_ausgabe`: läuft im Hintergrund-Thread. |
-| 95 | `        """Laeuft in einem eigenen Thread: liest jede Zeile und legt sie in die Warteschlange."""` | Docstring. |
-| 96 | `        for zeile in self.prozess.stdout:` | Liest Zeile für Zeile, sobald das Skript etwas ausgibt. |
-| 97 | `            self.app.warteschlange.put((self, zeile))` | Legt die Zeile zusammen mit dem Reiter in die Warteschlange. |
-| 98 | `        code = self.prozess.wait()` | Nach der letzten Zeile wird auf das Prozessende gewartet und der Exit-Code geholt. |
-| 99 | `        self.app.warteschlange.put((self, code))` | Der Exit-Code (eine Zahl) kommt ebenfalls in die Warteschlange. |
-| 101 | `    def fertig(self, code):` | Methode `fertig`: wird aufgerufen, wenn das Skript beendet ist. |
-| 102 | `        self.app.schreibe(self, f"=== {datetime.now():%H:%M:%S} beendet, Exit-Code {code} ===\n\n")` | Endzeile mit Uhrzeit und Exit-Code. |
-| 103 | `        if self.gestoppt:` | Hat der Benutzer gestoppt … |
-| 104 | `            self.setze_status("gestoppt", "gestoppt")` | … ist der Status gelb „gestoppt“. |
-| 105 | `        elif code == 0:` | Exit-Code 0 bedeutet Erfolg … |
-| 106 | `            self.setze_status("fertig (Exit 0)", "fertig")` | … grün „fertig“. |
-| 107 | `        elif self.name == "Monitor" and code in (1, 2):` | Beim Monitor bedeuten die Exit-Codes 1 und 2 Softlimit und Hardlimit, keinen Programmfehler … |
-| 109–110 | `            self.setze_status("Softlimit (Exit 1)" if code == 1 else "Hardlimit (Exit 2)",`<br>`                              "gestoppt" if code == 1 else "Fehler")` | … deshalb wird dort „Softlimit“ (gelb) oder „Hardlimit“ (rot) angezeigt. |
-| 111 | `        else:` | Jeder andere Exit-Code … |
-| 112 | `            self.setze_status(f"Exit-Code {code}", "Fehler")` | … wird rot als Fehler angezeigt. |
-| 114 | `    def stopp(self):` | Methode `stopp`. |
-| 115 | `        if self.prozess and self.prozess.poll() is None:` | Nur wenn der Prozess noch läuft: |
-| 116 | `            self.gestoppt = True` | Merker setzen. |
-| 117 | `            self.prozess.terminate()` | Prozess beenden (`terminate`; unter Windows sofort). |
-| 119 | `    def leeren(self):` | Methode `leeren`. |
-| 120 | `        self.text.config(state="normal")` | Das Textfeld ist normalerweise gesperrt (nur lesen), also kurz entsperren … |
-| 121 | `        self.text.delete("1.0", "end")` | … alles von Zeile 1, Zeichen 0 bis zum Ende löschen … |
-| 122 | `        self.text.config(state="disabled")` | … und wieder sperren. |
-| 125 | `class App:` | Klasse `App`: das Hauptfenster. |
-| 126 | `    def __init__(self, fenster):` | Konstruktor. |
-| 127 | `        self.fenster = fenster` | Fenster merken. |
-| 128 | `        self.warteschlange = queue.Queue()` | Warteschlange für die Ausgaben aller Skripte. |
-| 129 | `        fenster.title("LF8 Skript-Zentrale")` | Fenstertitel. |
-| 130 | `        fenster.geometry("1100x700")` | Fenstergröße 1100 × 700 Pixel. |
-| 131 | `        fenster.configure(bg=HINTERGRUND)` | Dunkler Hintergrund. |
-| 133 | `        leiste = ttk.Frame(fenster)` | Obere Leiste. |
-| 134 | `        leiste.pack(fill="x", padx=8, pady=8)` | Leiste einfügen. |
-| 135 | `        ttk.Button(leiste, text="▶▶ Alle starten", command=self.alle_starten).pack(side="left")` | Button „Alle starten“. |
-| 136 | `        ttk.Button(leiste, text="■ Alle stoppen", command=self.alle_stoppen).pack(side="left", padx=4)` | Button „Alle stoppen“. |
-| 137 | `        ttk.Button(leiste, text="Ausgaben speichern", command=self.speichern).pack(side="left")` | Button „Ausgaben speichern“. |
-| 138 | `        ttk.Label(leiste, text=f"Python {sys.version.split()[0]}  \|  Ordner: {ORDNER}").pack(side="right")` | Rechts stehen die Python-Version und der Ordner. Das hilft bei der Fehlersuche. |
-| 140 | `        self.reiter = ttk.Notebook(fenster)` | Reiterleiste (Notebook). |
-| 141 | `        self.reiter.pack(fill="both", expand=True, padx=8, pady=(0, 8))` | Füllt den Rest des Fensters. |
-| 142 | `        gesamt = ttk.Frame(self.reiter)` | Rahmen für den Reiter „Gesamt“. |
-| 143 | `        self.gesamt_text = self.neues_textfeld(gesamt)` | Textfeld für alle Ausgaben zusammen. |
-| 144 | `        self.reiter.add(gesamt, text="Gesamt")` | Reiter „Gesamt“ einfügen. |
-| 146 | `        self.tabs = [SkriptTab(self, n, b, o, d) for n, b, o, d, _ in SKRIPTE]` | Erzeugt für jedes Skript aus `SKRIPTE` einen Reiter. Die Wartezeit `_` wird hier nicht gebraucht. |
-| 147 | `        self.wartezeiten = [w for *_, w in SKRIPTE]` | Liste der Wartezeiten (`*_` verwirft alle Felder außer dem letzten). |
-| 149 | `        fenster.protocol("WM_DELETE_WINDOW", self.schliessen)` | Beim Schließen des Fensters (X) wird zuerst `schliessen` aufgerufen. |
-| 150 | `        fenster.report_callback_exception = self.zeige_fehler` | Leitet Programmfehler in Button-Funktionen an `zeige_fehler` weiter. Ohne das würden Fehler unter `pyw` (ohne Konsole) unsichtbar bleiben. |
-| 151 | `        self.verarbeite_warteschlange()` | Startet das regelmäßige Abholen der Ausgaben. |
-| 153 | `    def zeige_fehler(self, typ, wert, tb):` | Methode `zeige_fehler`: wird von tkinter bei einem unerwarteten Fehler aufgerufen (Typ, Fehlerobjekt, Traceback). |
-| 154 | `        """Zeigt Programmfehler der GUI im Gesamt-Reiter an (pyw hat keine Konsole)."""` | Docstring. |
-| 155 | `        text = "".join(traceback.format_exception(typ, wert, tb))` | Wandelt den Fehler in den üblichen Python-Fehlertext um. |
-| 156 | `        self.gesamt_text.config(state="normal")` | Gesamt-Textfeld entsperren. |
-| 157 | `        self.gesamt_text.insert("end", f"GUI-FEHLER:\n{text}\n")` | Fehlertext mit der Überschrift „GUI-FEHLER“ anhängen. |
-| 158 | `        self.gesamt_text.config(state="disabled")` | Wieder sperren. |
-| 160 | `    def neues_textfeld(self, eltern):` | Methode `neues_textfeld`: erzeugt ein dunkles Ausgabefeld. |
-| 161–162 | `        feld = scrolledtext.ScrolledText(eltern, bg=HINTERGRUND, fg=SCHRIFT, insertbackground=SCHRIFT,`<br>`                                         font=("Consolas", 10), state="disabled", wrap="word")` | Textfeld mit Scrollbalken, dunklen Farben, Schrift Consolas 10, schreibgeschützt und mit Zeilenumbruch. |
-| 163 | `        feld.pack(fill="both", expand=True, padx=6, pady=(0, 6))` | Einfügen, füllt den Platz. |
-| 164 | `        return feld` | Feld zurückgeben. |
-| 166 | `    def schreibe(self, tab, text):` | Methode `schreibe`: hängt Text an. |
-| 167 | `        """Haengt Text an den Reiter des Skripts und an den Gesamt-Reiter an."""` | Docstring. |
-| 168 | `        for feld, inhalt in ((tab.text, text), (self.gesamt_text, f"[{tab.name}] {text}")):` | Für zwei Ziele: den Reiter des Skripts (Text unverändert) und den Gesamt-Reiter (mit `[Name]` davor). |
-| 169 | `            feld.config(state="normal")` | Entsperren. |
-| 170 | `            feld.insert("end", inhalt)` | Text am Ende einfügen. |
-| 171 | `            feld.see("end")` | Zum Ende scrollen, damit die neueste Zeile sichtbar ist. |
-| 172 | `            feld.config(state="disabled")` | Wieder sperren. |
-| 174 | `    def verarbeite_warteschlange(self):` | Methode `verarbeite_warteschlange`. |
-| 175 | `        """Holt alle 100 ms neue Zeilen ab. tkinter darf nur aus dem Hauptthread geaendert werden."""` | Docstring: tkinter darf nur aus dem Hauptthread verändert werden. Deshalb schreiben die Threads nicht direkt ins Fenster, sondern in die Warteschlange. |
-| 176 | `        try:` | Versuchen: |
-| 177 | `            while True:` | So lange etwas da ist: |
-| 178 | `                tab, inhalt = self.warteschlange.get_nowait()` | Nächsten Eintrag holen, ohne zu warten (`get_nowait`). |
-| 179 | `                if isinstance(inhalt, int):` | Ist der Inhalt eine Zahl (Exit-Code) … |
-| 180 | `                    tab.fertig(inhalt)` | … ist das Skript fertig. |
-| 181 | `                else:` | Sonst (eine Textzeile) … |
-| 182 | `                    self.schreibe(tab, inhalt)` | … wird sie angezeigt. |
-| 183 | `        except queue.Empty:` | Ist die Warteschlange leer … |
-| 184 | `            pass` | … passiert nichts. |
-| 185 | `        self.fenster.after(100, self.verarbeite_warteschlange)` | In 100 ms ruft sich die Methode selbst wieder auf. So entsteht eine Schleife, ohne die GUI zu blockieren. |
-| 187 | `    def alle_starten(self):` | Methode `alle_starten`. |
-| 188 | `        for tab, warten in zip(self.tabs, self.wartezeiten):` | Für jeden Reiter mit seiner Wartezeit: |
-| 189 | `            self.fenster.after(warten, tab.start)` | Startet ihn nach der Wartezeit (`after`). So läuft die Zentrale schon, wenn der Monitor startet. |
-| 191 | `    def alle_stoppen(self):` | Methode `alle_stoppen`. |
-| 192 | `        for tab in self.tabs:` | Für jeden Reiter: |
-| 193 | `            tab.stopp()` | Stoppen. |
-| 195 | `    def speichern(self):` | Methode `speichern`. |
-| 196 | `        datei = ORDNER / f"ausgaben_{datetime.now():%Y-%m-%d_%H-%M-%S}.txt"` | Dateiname mit Datum und Uhrzeit, z. B. `ausgaben_2026-12-11_00-30-00.txt`. |
-| 197 | `        datei.write_text(self.gesamt_text.get("1.0", "end"), encoding="utf-8")` | Inhalt des Gesamt-Reiters in die Datei schreiben. |
-| 198 | `        messagebox.showinfo("Gespeichert", f"Ausgaben gespeichert in:\n{datei}")` | Hinweisfenster mit dem Speicherort. |
-| 200 | `    def schliessen(self):` | Methode `schliessen`. |
-| 201 | `        self.alle_stoppen()` | Zuerst alle laufenden Skripte stoppen, damit keine Prozesse (z. B. die Zentrale auf Port 8000) im Hintergrund weiterlaufen. |
-| 202 | `        self.fenster.destroy()` | Dann das Fenster schließen. |
-| 205 | `if __name__ == "__main__":` | Nur bei direktem Start: |
-| 206 | `    wurzel = tk.Tk()` | Hauptfenster erzeugen. |
-| 207 | `    ttk.Style().theme_use("clam")` | ttk-Design „clam“ (sieht auf allen Systemen gleich aus). |
-| 208 | `    App(wurzel)` | App aufbauen. |
-| 209 | `    wurzel.mainloop()` | Ereignisschleife starten: Ab hier wartet tkinter auf Klicks, bis das Fenster geschlossen wird. |
+| 24–34 | `SKRIPTE = [`<br>`    ("Zentrale (Server)", ["zentrale/zentrale.py"], CM, True, 0),`<br>`    ("Prozess-Anzahl", ["skripte/prozess_anzahl.py"], ORDNER, False, 0),`<br>`    ("RAM-Auslastung", ["skripte/ram_auslastung.py"], ORDNER, False, 0),`<br>`    ("RAM je Prozess", ["skripte/ram_prozesse.py"], ORDNER, False, 0),`<br>`    ("Client-Check", ["client_check.py"], CM, False, 0),`<br>`    ("Speicher-Warnung", ["skripte/speicher_warnung.py"], ORDNER, True, 0),`<br>`    ("Monitor", ["monitor.py"], CM, False, 2000),`<br>`    ("Unit-Tests", ["-m", "unittest", "discover", "-s", "tests", "-v"], ORDNER, False, 0),`<br>`    ("Verlauf (Grafik)", ["gui/verlauf.py"], ORDNER, True, 0),`<br>`]` | Liste aller Skripte. Jeder Eintrag enthält: Anzeigename, Befehl (ohne Python davor), Arbeitsordner, ob das Skript dauerhaft läuft und die Wartezeit beim „Alle starten“. Die Zentrale steht vorn, damit sie läuft, bevor der Monitor (2000 ms später) seine Werte schickt. Neu sind „RAM je Prozess“ (Messwert 3, #27) und „Verlauf (Grafik)“ (#30). Die Grafik öffnet ein eigenes Fenster. |
+| 36 | `HINTERGRUND = "#1e1e1e"` | Hintergrundfarbe der Textfelder (dunkel wie in VS Code). |
+| 37 | `SCHRIFT = "#d4d4d4"` | Schriftfarbe. |
+| 38–39 | `FARBEN = {"bereit": "#808080", "läuft": "#3794ff", "fertig": "#4ec9b0",`<br>`          "Fehler": "#f14c4c", "gestoppt": "#cca700"}` | Farben der Statusanzeige: grau = bereit, blau = läuft, grün = fertig, rot = Fehler, gelb = gestoppt bzw. Softlimit. |
+| 42 | `class SkriptTab:` | Klasse `SkriptTab`: ein Reiter für ein Skript. |
+| 43 | `    """Ein Reiter mit Buttons, Statusanzeige und Ausgabefeld fuer ein Skript."""` | Docstring. |
+| 45 | `    def __init__(self, app, name, befehl, ordner, dauerhaft):` | Konstruktor: wird beim Erstellen eines Reiters aufgerufen. |
+| 46 | `        self.app = app` | Merkt sich das Hauptfenster-Objekt. |
+| 47 | `        self.name = name` | Anzeigename. |
+| 48 | `        self.befehl = befehl` | Befehl. |
+| 49 | `        self.ordner = ordner` | Arbeitsordner. |
+| 50 | `        self.dauerhaft = dauerhaft` | Ob das Skript dauerhaft läuft. |
+| 51 | `        self.prozess = None` | Noch kein laufender Prozess. |
+| 52 | `        self.gestoppt = False` | Merker: Wurde das Skript vom Benutzer gestoppt? |
+| 54 | `        self.rahmen = ttk.Frame(app.reiter)` | Rahmen (Frame) als Inhalt des Reiters. |
+| 55 | `        leiste = ttk.Frame(self.rahmen)` | Leiste für die Buttons. |
+| 56 | `        leiste.pack(fill="x", padx=6, pady=6)` | Leiste oben einfügen, über die volle Breite. |
+| 57 | `        ttk.Button(leiste, text="▶ Start", command=self.start).pack(side="left")` | Button „Start“: ruft beim Klick `self.start` auf. |
+| 58 | `        ttk.Button(leiste, text="■ Stopp", command=self.stopp).pack(side="left", padx=4)` | Button „Stopp“. |
+| 59 | `        ttk.Button(leiste, text="Leeren", command=self.leeren).pack(side="left")` | Button „Leeren“: löscht das Ausgabefeld. |
+| 60 | `        if name.startswith("Zentrale"):` | Nur beim Reiter der Zentrale … |
+| 61–62 | `            ttk.Button(leiste, text="Im Browser öffnen",`<br>`                       command=lambda: webbrowser.open("http://localhost:8000")).pack(side="left", padx=4)` | … gibt es zusätzlich den Button „Im Browser öffnen“ für http://localhost:8000. `lambda` erzeugt eine kleine namenlose Funktion. |
+| 63 | `        art = "läuft dauerhaft bis Stopp" if dauerhaft else "läuft einmal durch"` | Text, ob das Skript einmal oder dauerhaft läuft. |
+| 64 | `        ttk.Label(leiste, text=f"{' '.join(befehl)}  ({art})").pack(side="left", padx=10)` | Zeigt den Befehl und diesen Text als Beschriftung an. |
+| 65 | `        self.status = tk.Label(leiste, text="bereit", fg="white", bg=FARBEN["bereit"], width=16)` | Statusanzeige (farbiges Feld, anfangs „bereit“). |
+| 66 | `        self.status.pack(side="right")` | Statusanzeige rechts einfügen. |
+| 68 | `        self.text = app.neues_textfeld(self.rahmen)` | Ausgabefeld erzeugen. |
+| 69 | `        app.reiter.add(self.rahmen, text=f"● {name}")` | Reiter mit dem Namen in die Reiterleiste einfügen. |
+| 71 | `    def setze_status(self, text, farbe):` | Methode `setze_status`: ändert Text und Farbe der Statusanzeige. |
+| 72 | `        self.status.config(text=text, bg=FARBEN[farbe])` | Text und Hintergrundfarbe setzen. |
+| 73 | `        index = self.app.reiter.index(self.rahmen)` | Position dieses Reiters ermitteln. |
+| 74 | `        self.app.reiter.tab(index, text=f"{'▶' if farbe == 'läuft' else '●'} {self.name}")` | Reitertitel anpassen: ▶ während das Skript läuft, sonst ●. |
+| 76 | `    def start(self):` | Methode `start`: startet das Skript. |
+| 77 | `        if self.prozess and self.prozess.poll() is None:` | Läuft der Prozess noch (`poll()` gibt `None` zurück, solange er läuft) … |
+| 78 | `            return  # laeuft schon` | … wird nichts getan, damit es nicht doppelt startet. |
+| 79 | `        self.gestoppt = False` | Merker zurücksetzen. |
+| 80 | `        befehl = [sys.executable, "-u", *self.befehl]  # -u: Ausgabe sofort, nicht gepuffert` | Befehl zusammenbauen: Python-Interpreter, `-u` (unbuffered, damit jede Ausgabe sofort ankommt) und der Skriptbefehl. `*` entpackt die Liste. |
+| 81 | `        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONPATH": SUCHPFAD}` | Umgebungsvariablen kopieren, UTF-8 erzwingen (damit Umlaute korrekt ankommen) und `PYTHONPATH` auf den Suchpfad aus Zeile 22 setzen. |
+| 82 | `        extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}` | Unter Windows kein zusätzliches schwarzes Konsolenfenster öffnen (`CREATE_NO_WINDOW`). |
+| 83 | `        self.app.schreibe(self, f"=== {datetime.now():%H:%M:%S} Start: {' '.join(self.befehl)} ===\n")` | Startzeile in die Ausgabe schreiben. |
+| 84 | `        try:` | Fehler abfangen: |
+| 85–88 | `            self.prozess = subprocess.Popen(`<br>`                befehl, cwd=self.ordner, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,`<br>`                stdin=subprocess.DEVNULL, env=umgebung, text=True, encoding="utf-8",`<br>`                errors="replace", **extra)` | Startet das Skript als eigenen Prozess (`Popen`). Die normale Ausgabe (stdout) und die Fehlerausgabe (stderr) landen gemeinsam in einer Pipe, die Eingabe ist abgeschaltet (`DEVNULL`), der Text wird als UTF-8 gelesen. |
+| 89 | `        except OSError as fehler:` | Kann das Programm nicht gestartet werden … |
+| 90 | `            self.app.schreibe(self, f"Start fehlgeschlagen: {fehler}\n")` | … wird die Fehlermeldung ausgegeben … |
+| 91 | `            self.setze_status("Fehler", "Fehler")` | … der Status auf Fehler gesetzt … |
+| 92 | `            return` | … und abgebrochen. |
+| 93 | `        self.setze_status("läuft", "läuft")` | Status „läuft“ (blau). |
+| 94 | `        threading.Thread(target=self.lies_ausgabe, daemon=True).start()` | Startet einen Hintergrund-Thread, der die Ausgabe liest. `daemon=True` beendet ihn automatisch mit der GUI. |
+| 96 | `    def lies_ausgabe(self):` | Methode `lies_ausgabe`: läuft im Hintergrund-Thread. |
+| 97 | `        """Laeuft in einem eigenen Thread: liest jede Zeile und legt sie in die Warteschlange."""` | Docstring. |
+| 98 | `        for zeile in self.prozess.stdout:` | Liest Zeile für Zeile, sobald das Skript etwas ausgibt. |
+| 99 | `            self.app.warteschlange.put((self, zeile))` | Legt die Zeile zusammen mit dem Reiter in die Warteschlange. |
+| 100 | `        code = self.prozess.wait()` | Nach der letzten Zeile wird auf das Prozessende gewartet und der Exit-Code geholt. |
+| 101 | `        self.app.warteschlange.put((self, code))` | Der Exit-Code (eine Zahl) kommt ebenfalls in die Warteschlange. |
+| 103 | `    def fertig(self, code):` | Methode `fertig`: wird aufgerufen, wenn das Skript beendet ist. |
+| 104 | `        self.app.schreibe(self, f"=== {datetime.now():%H:%M:%S} beendet, Exit-Code {code} ===\n\n")` | Endzeile mit Uhrzeit und Exit-Code. |
+| 105 | `        if self.gestoppt:` | Hat der Benutzer gestoppt … |
+| 106 | `            self.setze_status("gestoppt", "gestoppt")` | … ist der Status gelb „gestoppt“. |
+| 107 | `        elif code == 0:` | Exit-Code 0 bedeutet Erfolg … |
+| 108 | `            self.setze_status("fertig (Exit 0)", "fertig")` | … grün „fertig“. |
+| 109 | `        elif self.name == "Monitor" and code in (1, 2):` | Beim Monitor bedeuten die Exit-Codes 1 und 2 Softlimit und Hardlimit, keinen Programmfehler … |
+| 111–112 | `            self.setze_status("Softlimit (Exit 1)" if code == 1 else "Hardlimit (Exit 2)",`<br>`                              "gestoppt" if code == 1 else "Fehler")` | … deshalb wird dort „Softlimit“ (gelb) oder „Hardlimit“ (rot) angezeigt. |
+| 113 | `        else:` | Jeder andere Exit-Code … |
+| 114 | `            self.setze_status(f"Exit-Code {code}", "Fehler")` | … wird rot als Fehler angezeigt. |
+| 116 | `    def stopp(self):` | Methode `stopp`. |
+| 117 | `        if self.prozess and self.prozess.poll() is None:` | Nur wenn der Prozess noch läuft: |
+| 118 | `            self.gestoppt = True` | Merker setzen. |
+| 119 | `            self.prozess.terminate()` | Prozess beenden (`terminate`; unter Windows sofort). |
+| 121 | `    def leeren(self):` | Methode `leeren`. |
+| 122 | `        self.text.config(state="normal")` | Das Textfeld ist normalerweise gesperrt (nur lesen), also kurz entsperren … |
+| 123 | `        self.text.delete("1.0", "end")` | … alles von Zeile 1, Zeichen 0 bis zum Ende löschen … |
+| 124 | `        self.text.config(state="disabled")` | … und wieder sperren. |
+| 127 | `class App:` | Klasse `App`: das Hauptfenster. |
+| 128 | `    def __init__(self, fenster):` | Konstruktor. |
+| 129 | `        self.fenster = fenster` | Fenster merken. |
+| 130 | `        self.warteschlange = queue.Queue()` | Warteschlange für die Ausgaben aller Skripte. |
+| 131 | `        fenster.title("LF8 Skript-Zentrale")` | Fenstertitel. |
+| 132 | `        fenster.geometry("1100x700")` | Fenstergröße 1100 × 700 Pixel. |
+| 133 | `        fenster.configure(bg=HINTERGRUND)` | Dunkler Hintergrund. |
+| 135 | `        leiste = ttk.Frame(fenster)` | Obere Leiste. |
+| 136 | `        leiste.pack(fill="x", padx=8, pady=8)` | Leiste einfügen. |
+| 137 | `        ttk.Button(leiste, text="▶▶ Alle starten", command=self.alle_starten).pack(side="left")` | Button „Alle starten“. |
+| 138 | `        ttk.Button(leiste, text="■ Alle stoppen", command=self.alle_stoppen).pack(side="left", padx=4)` | Button „Alle stoppen“. |
+| 139 | `        ttk.Button(leiste, text="Ausgaben speichern", command=self.speichern).pack(side="left")` | Button „Ausgaben speichern“. |
+| 140 | `        ttk.Label(leiste, text=f"Python {sys.version.split()[0]}  \|  Ordner: {ORDNER}").pack(side="right")` | Rechts stehen die Python-Version und der Ordner. Das hilft bei der Fehlersuche. |
+| 142 | `        self.reiter = ttk.Notebook(fenster)` | Reiterleiste (Notebook). |
+| 143 | `        self.reiter.pack(fill="both", expand=True, padx=8, pady=(0, 8))` | Füllt den Rest des Fensters. |
+| 144 | `        gesamt = ttk.Frame(self.reiter)` | Rahmen für den Reiter „Gesamt“. |
+| 145 | `        self.gesamt_text = self.neues_textfeld(gesamt)` | Textfeld für alle Ausgaben zusammen. |
+| 146 | `        self.reiter.add(gesamt, text="Gesamt")` | Reiter „Gesamt“ einfügen. |
+| 148 | `        self.tabs = [SkriptTab(self, n, b, o, d) for n, b, o, d, _ in SKRIPTE]` | Erzeugt für jedes Skript aus `SKRIPTE` einen Reiter. Die Wartezeit `_` wird hier nicht gebraucht. |
+| 149 | `        self.wartezeiten = [w for *_, w in SKRIPTE]` | Liste der Wartezeiten (`*_` verwirft alle Felder außer dem letzten). |
+| 151 | `        fenster.protocol("WM_DELETE_WINDOW", self.schliessen)` | Beim Schließen des Fensters (X) wird zuerst `schliessen` aufgerufen. |
+| 152 | `        fenster.report_callback_exception = self.zeige_fehler` | Leitet Programmfehler in Button-Funktionen an `zeige_fehler` weiter. Ohne das würden Fehler unter `pyw` (ohne Konsole) unsichtbar bleiben. |
+| 153 | `        self.verarbeite_warteschlange()` | Startet das regelmäßige Abholen der Ausgaben. |
+| 155 | `    def zeige_fehler(self, typ, wert, tb):` | Methode `zeige_fehler`: wird von tkinter bei einem unerwarteten Fehler aufgerufen (Typ, Fehlerobjekt, Traceback). |
+| 156 | `        """Zeigt Programmfehler der GUI im Gesamt-Reiter an (pyw hat keine Konsole)."""` | Docstring. |
+| 157 | `        text = "".join(traceback.format_exception(typ, wert, tb))` | Wandelt den Fehler in den üblichen Python-Fehlertext um. |
+| 158 | `        self.gesamt_text.config(state="normal")` | Gesamt-Textfeld entsperren. |
+| 159 | `        self.gesamt_text.insert("end", f"GUI-FEHLER:\n{text}\n")` | Fehlertext mit der Überschrift „GUI-FEHLER“ anhängen. |
+| 160 | `        self.gesamt_text.config(state="disabled")` | Wieder sperren. |
+| 162 | `    def neues_textfeld(self, eltern):` | Methode `neues_textfeld`: erzeugt ein dunkles Ausgabefeld. |
+| 163–164 | `        feld = scrolledtext.ScrolledText(eltern, bg=HINTERGRUND, fg=SCHRIFT, insertbackground=SCHRIFT,`<br>`                                         font=("Consolas", 10), state="disabled", wrap="word")` | Textfeld mit Scrollbalken, dunklen Farben, Schrift Consolas 10, schreibgeschützt und mit Zeilenumbruch. |
+| 165 | `        feld.pack(fill="both", expand=True, padx=6, pady=(0, 6))` | Einfügen, füllt den Platz. |
+| 166 | `        return feld` | Feld zurückgeben. |
+| 168 | `    def schreibe(self, tab, text):` | Methode `schreibe`: hängt Text an. |
+| 169 | `        """Haengt Text an den Reiter des Skripts und an den Gesamt-Reiter an."""` | Docstring. |
+| 170 | `        for feld, inhalt in ((tab.text, text), (self.gesamt_text, f"[{tab.name}] {text}")):` | Für zwei Ziele: den Reiter des Skripts (Text unverändert) und den Gesamt-Reiter (mit `[Name]` davor). |
+| 171 | `            feld.config(state="normal")` | Entsperren. |
+| 172 | `            feld.insert("end", inhalt)` | Text am Ende einfügen. |
+| 173 | `            feld.see("end")` | Zum Ende scrollen, damit die neueste Zeile sichtbar ist. |
+| 174 | `            feld.config(state="disabled")` | Wieder sperren. |
+| 176 | `    def verarbeite_warteschlange(self):` | Methode `verarbeite_warteschlange`. |
+| 177 | `        """Holt alle 100 ms neue Zeilen ab. tkinter darf nur aus dem Hauptthread geaendert werden."""` | Docstring: tkinter darf nur aus dem Hauptthread verändert werden. Deshalb schreiben die Threads nicht direkt ins Fenster, sondern in die Warteschlange. |
+| 178 | `        try:` | Versuchen: |
+| 179 | `            while True:` | So lange etwas da ist: |
+| 180 | `                tab, inhalt = self.warteschlange.get_nowait()` | Nächsten Eintrag holen, ohne zu warten (`get_nowait`). |
+| 181 | `                if isinstance(inhalt, int):` | Ist der Inhalt eine Zahl (Exit-Code) … |
+| 182 | `                    tab.fertig(inhalt)` | … ist das Skript fertig. |
+| 183 | `                else:` | Sonst (eine Textzeile) … |
+| 184 | `                    self.schreibe(tab, inhalt)` | … wird sie angezeigt. |
+| 185 | `        except queue.Empty:` | Ist die Warteschlange leer … |
+| 186 | `            pass` | … passiert nichts. |
+| 187 | `        self.fenster.after(100, self.verarbeite_warteschlange)` | In 100 ms ruft sich die Methode selbst wieder auf. So entsteht eine Schleife, ohne die GUI zu blockieren. |
+| 189 | `    def alle_starten(self):` | Methode `alle_starten`. |
+| 190 | `        for tab, warten in zip(self.tabs, self.wartezeiten):` | Für jeden Reiter mit seiner Wartezeit: |
+| 191 | `            self.fenster.after(warten, tab.start)` | Startet ihn nach der Wartezeit (`after`). So läuft die Zentrale schon, wenn der Monitor startet. |
+| 193 | `    def alle_stoppen(self):` | Methode `alle_stoppen`. |
+| 194 | `        for tab in self.tabs:` | Für jeden Reiter: |
+| 195 | `            tab.stopp()` | Stoppen. |
+| 197 | `    def speichern(self):` | Methode `speichern`. |
+| 198 | `        datei = ORDNER / f"ausgaben_{datetime.now():%Y-%m-%d_%H-%M-%S}.txt"` | Dateiname mit Datum und Uhrzeit, z. B. `ausgaben_2026-12-11_00-30-00.txt`. |
+| 199 | `        datei.write_text(self.gesamt_text.get("1.0", "end"), encoding="utf-8")` | Inhalt des Gesamt-Reiters in die Datei schreiben. |
+| 200 | `        messagebox.showinfo("Gespeichert", f"Ausgaben gespeichert in:\n{datei}")` | Hinweisfenster mit dem Speicherort. |
+| 202 | `    def schliessen(self):` | Methode `schliessen`. |
+| 203 | `        self.alle_stoppen()` | Zuerst alle laufenden Skripte stoppen, damit keine Prozesse (z. B. die Zentrale auf Port 8000) im Hintergrund weiterlaufen. |
+| 204 | `        self.fenster.destroy()` | Dann das Fenster schließen. |
+| 207 | `if __name__ == "__main__":` | Nur bei direktem Start: |
+| 208 | `    wurzel = tk.Tk()` | Hauptfenster erzeugen. |
+| 209 | `    ttk.Style().theme_use("clam")` | ttk-Design „clam“ (sieht auf allen Systemen gleich aus). |
+| 210 | `    App(wurzel)` | App aufbauen. |
+| 211 | `    wurzel.mainloop()` | Ereignisschleife starten: Ab hier wartet tkinter auf Klicks, bis das Fenster geschlossen wird. |
 
+
+---
+
+## gui/verlauf.py (neu, Grafik #30)
+
+**Was macht das Skript?** Ein eigenes Fenster, das die Messwerte aus `client-monitoring/monitor.log` als Verlauf zeichnet: eine Linie mit farbigen Punkten (grün OK, gelb Softlimit, rot Hardlimit) und die beiden Limits als gestrichelte Linien. Oben wählt man Host und Messwert aus. Alle 10 Sekunden liest das Fenster das Log neu ein. Es braucht nur tkinter, kein Zusatzpaket.
+
+**Test:** `tests/test_verlauf.py` prüft den Log-Parser mit Beispielzeilen und schützt davor, dass jemand das Log-Format in `monitor.py` ändert, ohne die Grafik anzupassen.
+
+Dieses Skript ist abschnittsweise erklärt:
+
+| Zeilen | Abschnitt | Was passiert |
+|---|---|---|
+| 1–10 | Docstring | Zweck und Aufruf (`--datei` für eine andere Log-Datei). |
+| 11–15 | Importe | `re` (reguläre Ausdrücke) zum Zerlegen der Log-Zeilen, `defaultdict` zum Sammeln der Messreihen, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
+| 17 | `STANDARD_LOG` | Pfad zu `client-monitoring/monitor.log`, berechnet von der Lage der Datei aus. |
+| 19–24 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
+| 26–27 | Farben | Status → Farbe (wie in der GUI) und die Farben für Hintergrund, Achsen und Schrift. |
+| 30–44 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
+| 47–52 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
+| 55–86 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste mit zwei Auswahllisten (`ttk.Combobox`), Button „Neu laden“, Info-Text und die Zeichenfläche (`tk.Canvas`). Bei einer Auswahl und bei Größenänderung des Fensters wird neu gezeichnet. |
+| 88–98 | `laden()` | Liest das Log, füllt die Host-Liste und zeigt die Anzahl der Messungen. Mit `after(10_000, …)` ruft sich die Methode alle 10 Sekunden selbst wieder auf, wie die Warteschlange in `gui_start.py`. |
+| 100–105 | `auswahl_aktualisieren()` | Füllt die Messwert-Liste passend zum gewählten Host. |
+| 107–115 | `zeichnen()`: Start | Löscht die Fläche. Gibt es keine Daten, erscheint ein Hinweis („Zuerst monitor.py ausführen“). |
+| 117–125 | Koordinaten | Ränder festlegen. Die y-Achse reicht bis 10 % über das Hardlimit bzw. den größten Wert. Die Hilfsfunktionen `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
+| 127–132 | Achsen | Achsenlinien und fünf Beschriftungen an der y-Achse (0 %, 25 %, … des Bereichs). |
+| 134–138 | Limits | Softlimit (gelb) und Hardlimit (rot) als gestrichelte Linien (`dash=(6, 4)`) mit Beschriftung. |
+| 140–145 | Verlauf | Eine Linie durch alle Messpunkte, darüber pro Messung ein Kreis in der Farbe seines Status. |
+| 147–153 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten. Oben links steht der aktuelle Wert in Statusfarbe. |
+| 156–171 | `main()` | Parameter `--datei` lesen, tkinter importieren, Fenster erzeugen, Ereignisschleife starten. |
+
+---
+
+## Neue Tests (Sprint 3)
+
+| Datei | Tests | prüft |
+|---|---:|---|
+| `tests/test_messwert3_parameter.py` | 10 | Messwert 3 (größter RAM-Verbraucher, Top-Liste, Limits in der INI) und `--limit`/`--nur` aus #24, inkl. ungültiger Eingaben. Außerdem, dass simulierte Werte nicht mehr unnötig gemessen werden. |
+| `tests/test_verlauf.py` | 5 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, Kopplung an das Log-Format von `monitor.py`. |
+
+Alle Tests laufen bei jedem Push automatisch über GitHub Actions (`.github/workflows/tests.yml`).
 ---
 
 ## Start.bat 
@@ -962,7 +1066,7 @@ Beim Testen und Durchgehen der Zeilen ist Folgendes aufgefallen. Keiner der Punk
 2. **`Warnung Skript.py` ist unter 50 % stumm.** Es gibt nur die Startzeile aus, dann 60 s nichts. Das wirkt, als hinge es. Eine kurze OK-Zeile pro Runde würde helfen.
 3. ~~**`Belastungs Skript`: Name und Endung.**~~ **Erledigt:** heißt jetzt `skripte/ram_auslastung.py`.
 4. ~~**Leerzeichen in Dateinamen.**~~ **Erledigt:** `Warnung Skript.py` heißt jetzt `skripte/speicher_warnung.py`. Der Test lädt die Datei weiter per Pfad, ein normaler `import speicher_warnung` würde jetzt aber auch gehen.
-5. **`monitor.py`, Funktion `messe()`:** `simuliert.get(name, funktion())` misst immer, auch bei simulierten Werten, weil Python das Argument vorher auswertet. Bei der CPU kostet das 1 s. Besser: `werte[name] = simuliert[name] if name in simuliert else funktion()`.
+5. ~~**`monitor.py`, Funktion `messe()`:** Es wurde immer gemessen, auch bei simulierten Werten.~~ **Erledigt:** Gemessen wird nur noch, wenn kein simulierter Wert vorliegt. Ein Test sichert das ab.
 6. **Doppelte Logik:** `Warnung Skript.py` (Platte, 50/80 %) und `monitor.py` (Platte, 85/95 % aus `monitor.ini`) prüfen denselben Wert mit unterschiedlichen Limits. Das Team sollte sich auf einen Weg einigen.
 7. ~~**Tests fehlen für `client-monitoring/`.**~~ **Erledigt:** `tests/test_client_monitoring.py` prüft `bewerte()`, `lies_simulation()` und `pruefe_meldung()`, `tests/test_integration.py` den Weg Monitor → Zentrale. GitHub Actions führt alle Tests bei jedem Push aus.
 8. **Zentrale ohne Anmeldung** (steht schon im README): Sie lauscht auf `0.0.0.0`, deshalb fragt die Windows-Firewall beim ersten Start nach. Für den echten Betrieb wären HTTPS und ein API-Schlüssel nötig.

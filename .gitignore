@@ -6,3 +6,6 @@ ausgaben_*.txt
 testergebnis.xml
 .pytest_cache/
 .ruff_cache/
+
+# Eigene Einstellungen (Grenzwerte, Intervall) - jeder hat seine eigenen
+*.local.ini

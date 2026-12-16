@@ -6,13 +6,19 @@ Hardlimit. Beim Start misst das Fenster selbst alle paar Sekunden (Live-Messung)
 schreibt die Werte wie monitor.py ins Log. Faehrt man mit der Maus ueber einen Punkt,
 erscheinen Zeit, Wert, Status und Limits.
 
+Im Fenster einstellbar (ohne Code, gespeichert in client-monitoring/monitor.local.ini):
+    - wie oft gemessen wird (alle N Sekunden oder Minuten)
+    - Soft- und Hardlimit je Messwert (Knopf "Grenzwerte ...")
+
 Aufruf:
-    py gui/verlauf.py                       # mit Live-Messung alle 5 Sekunden
+    py gui/verlauf.py                       # mit Live-Messung (Intervall aus den Einstellungen, sonst 5 s)
     py gui/verlauf.py --intervall 10        # alle 10 Sekunden messen
     py gui/verlauf.py --ohne-messung        # nur anzeigen, nicht selbst messen
     py gui/verlauf.py --datei pfad/zur.log  # andere Log-Datei nur anzeigen
+    py gui/verlauf.py -h                    # alle Parameter anzeigen
 """
 import argparse
+import configparser
 import math
 import re
 import sys
@@ -24,6 +30,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 CM = REPO / "client-monitoring"
 STANDARD_LOG = CM / "monitor.log"
+INI = CM / "monitor.ini"
 
 # Beispielzeile aus monitor.py:
 # 2026-12-16 00:34:46 INFO     pc1 Arbeitsspeicher belegt in %: 38.3 [OK] (Soft 80 / Hard 95)
@@ -35,6 +42,8 @@ MUSTER = re.compile(
 FARBE = {"OK": "#4ec9b0", "SOFTLIMIT": "#cca700", "HARDLIMIT": "#f14c4c"}
 HINTERGRUND, ACHSE, SCHRIFT, TIPP = "#1e1e1e", "#555555", "#d4d4d4", "#2d2d30"
 ANZEIGE = {"letzte 30": 30, "letzte 100": 100, "letzte 500": 500, "alle": None}
+EINHEITEN = {"Sekunden": 1, "Minuten": 60}
+MIN_INTERVALL, MAX_INTERVALL, STANDARD_INTERVALL = 2, 24 * 3600, 5
 
 
 # ---------------------------------------------------------------- Daten (ohne GUI, testbar)
@@ -98,21 +107,111 @@ def naechster_punkt(koordinaten, x, y, radius=10):
     return bester
 
 
+def in_sekunden(zahl, einheit):
+    """'10' + 'Minuten' -> 600. Begrenzt auf 2 Sekunden bis 24 Stunden."""
+    try:
+        sekunden = round(float(str(zahl).replace(",", ".")) * EINHEITEN[einheit])
+    except (ValueError, KeyError):
+        raise ValueError(f"'{zahl}' ist keine gueltige Zahl") from None
+    return min(max(sekunden, MIN_INTERVALL), MAX_INTERVALL)
+
+
+def zahl_und_einheit(sekunden):
+    """600 -> (10, 'Minuten'), 90 -> (90, 'Sekunden'): fuer die Anzeige im Eingabefeld."""
+    if sekunden >= 60 and sekunden % 60 == 0:
+        return sekunden // 60, "Minuten"
+    return sekunden, "Sekunden"
+
+
+def dauer_text(sekunden):
+    """Kurzform fuer Knopf und Info: 5 -> '5 s', 120 -> '2 min', 90 -> '1 min 30 s'."""
+    minuten, rest = divmod(sekunden, 60)
+    if not minuten:
+        return f"{rest} s"
+    return f"{minuten} min" + (f" {rest} s" if rest else "")
+
+
+def takt_text(sekunden):
+    """Wie viele Messungen das ergibt: 5 -> '= 12 Messungen pro Minute'."""
+    pro, einheit = (60 / sekunden, "Minute") if sekunden <= 60 else (3600 / sekunden, "Stunde")
+    zeichen = "=" if pro == int(pro) else "≈"
+    zahl = f"{pro:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+    return f"{zeichen} {zahl} Messung{'' if zahl == '1' else 'en'} pro {einheit}"
+
+
+def lies_grenzwerte(eingaben):
+    """Prueft die Eingaben aus dem Grenzwerte-Fenster.
+
+    eingaben: {name: (text, soft_als_text, hard_als_text)}
+    Rueckgabe: {name: (soft, hard)} - bei einem Fehler ValueError mit verstaendlicher Meldung.
+    """
+    ergebnis = {}
+    for name, (text, soft, hard) in eingaben.items():
+        try:
+            soft, hard = float(soft.replace(",", ".")), float(hard.replace(",", "."))
+        except ValueError:
+            raise ValueError(f"{text}: bitte nur Zahlen eintragen") from None
+        if soft < 0 or hard < 0:
+            raise ValueError(f"{text}: Grenzwerte duerfen nicht negativ sein")
+        if soft >= hard:
+            raise ValueError(f"{text}: Softlimit muss kleiner als Hardlimit sein")
+        if "%" in text and hard > 100:
+            raise ValueError(f"{text}: Prozentwerte gehen hoechstens bis 100")
+        ergebnis[name] = (soft, hard)
+    return ergebnis
+
+
 # ---------------------------------------------------------------- Live-Messung
 
 class LiveMessung:
     """Misst im Hintergrund-Thread alle 'intervall' Sekunden mit monitor.py (Log, Mail, Zentrale)."""
 
-    def __init__(self, intervall):
+    def __init__(self, intervall=None, ini=INI):
         sys.path.insert(0, str(CM))
         import monitor  # erst hier importieren: wird nur fuer die Live-Messung gebraucht
 
         self.monitor = monitor
-        self.config = monitor.lade_config(str(CM / "monitor.ini"))
+        self.ini = Path(ini)
+        self.config = monitor.lade_config(str(self.ini))
         monitor.richte_log_ein(self.config)
+        if intervall is None:  # kein --intervall: gespeicherten Wert nehmen, sonst 5 s
+            intervall = self.config.getint("verlauf", "intervall_sekunden", fallback=STANDARD_INTERVALL)
+            intervall = min(max(intervall, MIN_INTERVALL), MAX_INTERVALL)
         self.intervall = intervall
         self.stopp = threading.Event()
+        self.wecker = threading.Event()  # unterbricht die Wartezeit (neues Intervall, neue Grenzwerte)
         self.thread = None
+
+    # --- Einstellungen (landen in monitor.local.ini) ------------------------
+    def setze_intervall(self, sekunden, speichern=True):
+        self.intervall = sekunden
+        if speichern:
+            self.monitor.speichere_eigene(self.ini, {"verlauf": {"intervall_sekunden": sekunden}})
+        self.wecker.set()  # sofort messen und danach im neuen Takt weiter
+
+    def grenzwerte(self):
+        """[(name, text, soft, hard, standard_soft, standard_hard), ...] fuer alle Messwerte mit Limits."""
+        standard = configparser.ConfigParser()
+        standard.read(self.ini, encoding="utf-8-sig")
+        limits = self.config["limits"]
+        liste = []
+        for name, (text, _) in self.monitor.CHECKS.items():
+            if f"{name}_soft" in limits:
+                liste.append((name, text, limits.getfloat(f"{name}_soft"), limits.getfloat(f"{name}_hard"),
+                              standard.getfloat("limits", f"{name}_soft"), standard.getfloat("limits", f"{name}_hard")))
+        return liste
+
+    def speichere_grenzwerte(self, neue):
+        """neue: {name: (soft, hard)}. Werte gleich dem Standard werden aus der eigenen Datei entfernt."""
+        standard = {name: (s_soft, s_hard) for name, _, _, _, s_soft, s_hard in self.grenzwerte()}
+        aenderungen = {}
+        for name, (soft, hard) in neue.items():
+            gleich = (soft, hard) == standard.get(name)
+            aenderungen[f"{name}_soft"] = None if gleich else f"{soft:g}"
+            aenderungen[f"{name}_hard"] = None if gleich else f"{hard:g}"
+        self.monitor.speichere_eigene(self.ini, {"limits": aenderungen})
+        self.config = self.monitor.lade_config(str(self.ini))
+        self.wecker.set()
 
     def einmal(self):
         """Eine Pruefrunde in einem eigenen Thread (blockiert die GUI nicht)."""
@@ -127,6 +226,7 @@ class LiveMessung:
 
     def anhalten(self):
         self.stopp.set()
+        self.wecker.set()
 
     def laeuft(self):
         return self.thread is not None and self.thread.is_alive() and not self.stopp.is_set()
@@ -137,7 +237,8 @@ class LiveMessung:
                 self.monitor.pruefe(self.config, {})
             except Exception as fehler:  # eine kaputte Runde soll die Live-Messung nicht beenden
                 self.monitor.log.error("Live-Messung fehlgeschlagen: %s", fehler)
-            self.stopp.wait(self.intervall)
+            self.wecker.wait(self.intervall)
+            self.wecker.clear()
 
 
 # ---------------------------------------------------------------- Fenster
@@ -171,18 +272,37 @@ class VerlaufFenster:
         self.anzeige = ttk.Combobox(leiste, state="readonly", width=10, values=list(ANZEIGE))
         self.anzeige.set("letzte 100")
         self.anzeige.pack(side="left", padx=4)
+        self.info = ttk.Label(leiste, text="")
+        self.info.pack(side="right")
 
         leiste2 = ttk.Frame(fenster)
         leiste2.pack(fill="x", padx=8, pady=(0, 6))
-        self.live_knopf = ttk.Button(leiste2, command=self.live_umschalten, width=20)
+        self.live_knopf = ttk.Button(leiste2, command=self.live_umschalten, width=22)
         self.live_knopf.pack(side="left")
         self.messen_knopf = ttk.Button(leiste2, text="Jetzt messen", command=self.jetzt_messen)
         self.messen_knopf.pack(side="left", padx=6)
-        self.info = ttk.Label(leiste2, text="")
-        self.info.pack(side="right")
+
+        # Messintervall: Zahl + Einheit, wird sofort uebernommen und gespeichert
+        ttk.Label(leiste2, text="Messen alle").pack(side="left", padx=(12, 4))
+        zahl, einheit = zahl_und_einheit(self.live.intervall if self.live else STANDARD_INTERVALL)
+        self.intervall_zahl = ttk.Spinbox(leiste2, from_=1, to=999, width=5, command=self.intervall_uebernehmen)
+        self.intervall_zahl.set(zahl)
+        self.intervall_zahl.pack(side="left")
+        self.intervall_einheit = ttk.Combobox(leiste2, state="readonly", width=9, values=list(EINHEITEN))
+        self.intervall_einheit.set(einheit)
+        self.intervall_einheit.pack(side="left", padx=4)
+        self.takt = ttk.Label(leiste2, text="")
+        self.takt.pack(side="left", padx=(4, 12))
+        self.intervall_zahl.bind("<Return>", lambda _: self.intervall_uebernehmen())
+        self.intervall_zahl.bind("<FocusOut>", lambda _: self.intervall_uebernehmen())
+        self.intervall_einheit.bind("<<ComboboxSelected>>", lambda _: self.intervall_uebernehmen())
+
+        self.grenz_knopf = ttk.Button(leiste2, text="Grenzwerte …", command=self.grenzwerte_oeffnen)
+        self.grenz_knopf.pack(side="left")
         if not self.live:
-            self.live_knopf.state(["disabled"])
-            self.messen_knopf.state(["disabled"])
+            for element in (self.live_knopf, self.messen_knopf, self.intervall_zahl, self.grenz_knopf):
+                element.state(["disabled"])
+            self.intervall_einheit.state(["disabled"])
 
         self.host.bind("<<ComboboxSelected>>", lambda _: self.auswahl_aktualisieren())
         self.messwert.bind("<<ComboboxSelected>>", lambda _: self.zeichnen())
@@ -203,9 +323,28 @@ class VerlaufFenster:
     # --- Bedienung -------------------------------------------------------
     def knopf_beschriften(self):
         if self.live and self.live.laeuft():
-            self.live_knopf.config(text=f"■ Live stoppen ({self.live.intervall} s)")
+            self.live_knopf.config(text=f"■ Live stoppen ({dauer_text(self.live.intervall)})")
         else:
             self.live_knopf.config(text="▶ Live-Messung starten")
+        if self.live:
+            self.takt.config(text=takt_text(self.live.intervall))
+
+    def intervall_uebernehmen(self):
+        if not self.live:
+            return
+        try:
+            sekunden = in_sekunden(self.intervall_zahl.get(), self.intervall_einheit.get())
+        except ValueError:
+            sekunden = self.live.intervall  # Unsinn eingegeben: alten Wert wieder anzeigen
+        zahl, einheit = zahl_und_einheit(sekunden)
+        self.intervall_zahl.set(zahl)
+        self.intervall_einheit.set(einheit)
+        if sekunden != self.live.intervall:
+            self.live.setze_intervall(sekunden)
+        self.knopf_beschriften()
+
+    def grenzwerte_oeffnen(self):
+        GrenzwertFenster(self.fenster, self.live, nach_speichern=lambda: self.fenster.after(2500, self.laden_einmal))
 
     def live_umschalten(self):
         if self.live.laeuft():
@@ -324,15 +463,84 @@ class VerlaufFenster:
         c.tag_raise(text, rahmen)
 
 
+class GrenzwertFenster:
+    """Kleines Fenster: Soft- und Hardlimit je Messwert eintragen, speichern oder auf Standard setzen."""
+
+    def __init__(self, eltern, live, nach_speichern):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.live = live
+        self.nach_speichern = nach_speichern
+        self.zeilen = live.grenzwerte()
+        self.fenster = tk.Toplevel(eltern)
+        self.fenster.title("Grenzwerte")
+        self.fenster.transient(eltern)
+        self.fenster.resizable(False, False)
+        rahmen = ttk.Frame(self.fenster, padding=12)
+        rahmen.pack(fill="both", expand=True)
+
+        for spalte, titel in enumerate(("Messwert", "Softlimit", "Hardlimit", "Standard")):
+            ttk.Label(rahmen, text=titel, font=("Segoe UI", 9, "bold")).grid(row=0, column=spalte, sticky="w", padx=4)
+        self.felder = {}
+        for zeile, (name, text, soft, hard, s_soft, s_hard) in enumerate(self.zeilen, start=1):
+            ttk.Label(rahmen, text=text).grid(row=zeile, column=0, sticky="w", padx=4, pady=2)
+            feld_soft, feld_hard = ttk.Entry(rahmen, width=8), ttk.Entry(rahmen, width=8)
+            feld_soft.insert(0, f"{soft:g}")
+            feld_hard.insert(0, f"{hard:g}")
+            feld_soft.grid(row=zeile, column=1, padx=4)
+            feld_hard.grid(row=zeile, column=2, padx=4)
+            ttk.Label(rahmen, text=f"{s_soft:g} / {s_hard:g}").grid(row=zeile, column=3, sticky="w", padx=4)
+            self.felder[name] = (text, feld_soft, feld_hard)
+
+        self.meldung = ttk.Label(rahmen, text="Gilt nur fuer diesen Rechner (monitor.local.ini).", foreground="#888")
+        self.meldung.grid(row=len(self.zeilen) + 1, column=0, columnspan=4, sticky="w", padx=4, pady=(8, 4))
+        knoepfe = ttk.Frame(rahmen)
+        knoepfe.grid(row=len(self.zeilen) + 2, column=0, columnspan=4, sticky="e")
+        ttk.Button(knoepfe, text="Standard eintragen", command=self.standard).pack(side="left", padx=4)
+        ttk.Button(knoepfe, text="Abbrechen", command=self.fenster.destroy).pack(side="left", padx=4)
+        ttk.Button(knoepfe, text="Speichern", command=self.speichern).pack(side="left", padx=4)
+        self.fenster.bind("<Return>", lambda _: self.speichern())
+        self.fenster.bind("<Escape>", lambda _: self.fenster.destroy())
+        self.fenster.grab_set()  # Hauptfenster sperren, solange dieses offen ist
+
+    def standard(self):
+        for name, _, _, _, s_soft, s_hard in self.zeilen:
+            _, feld_soft, feld_hard = self.felder[name]
+            for feld, wert in ((feld_soft, s_soft), (feld_hard, s_hard)):
+                feld.delete(0, "end")
+                feld.insert(0, f"{wert:g}")
+        self.meldung.config(text="Standardwerte eingetragen - mit Speichern uebernehmen.", foreground="#888")
+
+    def speichern(self):
+        eingaben = {name: (text, soft.get(), hard.get()) for name, (text, soft, hard) in self.felder.items()}
+        try:
+            neue = lies_grenzwerte(eingaben)
+        except ValueError as fehler:
+            self.meldung.config(text=str(fehler), foreground=FARBE["HARDLIMIT"])
+            return
+        self.live.speichere_grenzwerte(neue)
+        self.fenster.destroy()
+        self.nach_speichern()
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Zeigt den Verlauf der Messwerte aus monitor.log (#30).")
+    parser = argparse.ArgumentParser(
+        description="Zeigt den Verlauf der Messwerte aus monitor.log (#30).",
+        epilog="Beispiele:\n"
+               "  py gui/verlauf.py --intervall 10\n"
+               "  py gui/verlauf.py --ohne-messung\n"
+               "Intervall und Grenzwerte lassen sich auch im Fenster einstellen.",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--datei", default=str(STANDARD_LOG), help="Pfad zur Log-Datei (nur anzeigen)")
-    parser.add_argument("--intervall", type=int, default=5, help="Sekunden zwischen zwei Live-Messungen")
+    parser.add_argument("--intervall", type=int, default=None,
+                        help="Sekunden zwischen zwei Live-Messungen (ohne Angabe: Wert aus dem Fenster, sonst 5)")
     parser.add_argument("--ohne-messung", action="store_true", help="nicht selbst messen, nur das Log anzeigen")
     args = parser.parse_args()
 
     eigenes_log = Path(args.datei).resolve() == STANDARD_LOG.resolve()
-    live = LiveMessung(max(args.intervall, 2)) if eigenes_log and not args.ohne_messung else None
+    intervall = None if args.intervall is None else min(max(args.intervall, MIN_INTERVALL), MAX_INTERVALL)
+    live = LiveMessung(intervall) if eigenes_log and not args.ohne_messung else None
 
     import tkinter as tk
     from tkinter import ttk

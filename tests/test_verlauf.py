@@ -1,10 +1,15 @@
 """Tests fuer den Log-Parser der Verlaufsgrafik (#30)."""
 import sys
+import time
 import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gui"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "client-monitoring"))
 
+import monitor  # noqa: E402
 import verlauf  # noqa: E402
 
 LOG = """\
@@ -44,12 +49,58 @@ class LogParserTest(unittest.TestCase):
         self.assertEqual(verlauf.schoene_obergrenze(660), 700)
         self.assertEqual(verlauf.schoene_obergrenze(55), 60)
 
+    def test_prozentwerte_enden_bei_100(self):
+        punkte = [(None, 97.0, "HARDLIMIT", 80, 95), (None, 40.0, "OK", 80, 95)]
+        self.assertEqual(verlauf.achsen_obergrenze("Arbeitsspeicher belegt in %", punkte), 100)
+
+    def test_andere_werte_bekommen_luft(self):
+        punkte = [(None, 325.0, "OK", 400, 600)]
+        self.assertEqual(verlauf.achsen_obergrenze("Anzahl laufender Prozesse", punkte), 700)
+
+    def test_tooltip_text(self):
+        punkt = (datetime(2026, 12, 16, 0, 40, 32), 97.0, "HARDLIMIT", 80.0, 95.0)
+        text = verlauf.beschreibung("Arbeitsspeicher belegt in %", punkt)
+        self.assertIn("16.12.2026 00:40:32", text)
+        self.assertIn("Arbeitsspeicher belegt in %: 97", text)
+        self.assertIn("HARDLIMIT", text)
+        self.assertIn("Softlimit 80 / Hardlimit 95", text)
+
+    def test_naechster_punkt_unter_der_maus(self):
+        koordinaten = [(10, 10), (50, 50), (90, 20)]
+        self.assertEqual(verlauf.naechster_punkt(koordinaten, 52, 47), 1)
+        self.assertIsNone(verlauf.naechster_punkt(koordinaten, 200, 200))
+
     def test_passt_zum_format_von_monitor(self):
         # Schutz gegen Formataenderungen in monitor.py: die Meldungszeile muss weiter erkannt werden
         quelltext = (Path(__file__).resolve().parent.parent / "client-monitoring" / "monitor.py").read_text(
             encoding="utf-8")
         self.assertIn('meldung = f"{host} {text}: {wert} [{STATUS_TEXT[status]}] (Soft {soft:g} / Hard {hard:g})"',
                       quelltext)
+
+
+class LiveMessungTest(unittest.TestCase):
+    """Die Live-Messung ruft monitor.pruefe() wiederholt im Hintergrund auf."""
+
+    def test_misst_wiederholt_und_stoppt(self):
+        with mock.patch.object(monitor, "richte_log_ein"), mock.patch.object(monitor, "pruefe") as pruefe:
+            live = verlauf.LiveMessung(intervall=0.05)
+            live.starten()
+            self.assertTrue(live.laeuft())
+            time.sleep(0.3)
+            live.anhalten()
+            live.thread.join(timeout=2)
+        self.assertGreaterEqual(pruefe.call_count, 2)
+        self.assertFalse(live.laeuft())
+
+    def test_fehler_beendet_live_messung_nicht(self):
+        with mock.patch.object(monitor, "richte_log_ein"), \
+                mock.patch.object(monitor, "pruefe", side_effect=[RuntimeError("kaputt"), None, None, None]) as pruefe:
+            live = verlauf.LiveMessung(intervall=0.05)
+            live.starten()
+            time.sleep(0.3)
+            live.anhalten()
+            live.thread.join(timeout=2)
+        self.assertGreaterEqual(pruefe.call_count, 2)
 
 
 if __name__ == "__main__":

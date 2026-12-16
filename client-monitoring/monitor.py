@@ -17,6 +17,11 @@ Aufruf:
     py monitor.py                       # einmal messen und pruefen
     py monitor.py --simuliere ram=97    # Testwert vorgeben (fuer Vorfuehrung)
     py monitor.py --intervall 60        # alle 60 Sekunden pruefen (Strg+C beendet)
+    py monitor.py -h                    # alle Parameter mit Erklaerung anzeigen
+
+Eigene Grenzwerte (z. B. aus der Verlaufsgrafik gespeichert) stehen in
+monitor.local.ini neben monitor.ini. Sie ueberschreiben die Standardwerte und
+werden nicht ins Repo hochgeladen.
 
 Rueckgabewert (Exit-Code): 0 = alles OK, 1 = Softlimit, 2 = Hardlimit
 """
@@ -45,6 +50,11 @@ STATUS_TEXT = {OK: "OK", SOFT: "SOFTLIMIT", HARD: "HARDLIMIT"}
 log = logging.getLogger("monitor")
 
 
+def eigene_ini(pfad):
+    """Pfad der persoenlichen Einstellungen: monitor.ini -> monitor.local.ini"""
+    return Path(pfad).with_suffix(".local.ini")
+
+
 def lade_config(pfad):
     config = configparser.ConfigParser()
     # zusaetzlich deutsche Werte fuer ja/nein erlauben
@@ -52,7 +62,41 @@ def lade_config(pfad):
     # utf-8-sig: funktioniert auch, wenn ein Editor die Datei mit BOM gespeichert hat
     if not config.read(pfad, encoding="utf-8-sig"):
         sys.exit(f"Konfigurationsdatei nicht gefunden: {pfad}")
+    # Eigene Werte (falls vorhanden) ueberschreiben die Standardwerte
+    config.read(eigene_ini(pfad), encoding="utf-8-sig")
     return config
+
+
+def speichere_eigene(pfad, aenderungen):
+    """Schreibt eigene Einstellungen in monitor.local.ini.
+
+    aenderungen: {"limits": {"ram_soft": "70", "ram_hard": None}, ...}
+    None loescht den Eintrag wieder (dann gilt der Standardwert aus monitor.ini).
+    """
+    datei = eigene_ini(pfad)
+    eigene = configparser.ConfigParser()
+    eigene.read(datei, encoding="utf-8-sig")
+    for abschnitt, werte in aenderungen.items():
+        if not eigene.has_section(abschnitt):
+            eigene.add_section(abschnitt)
+        for schluessel, wert in werte.items():
+            if wert is None:
+                eigene.remove_option(abschnitt, schluessel)
+            else:
+                eigene[abschnitt][schluessel] = str(wert)
+        if not eigene[abschnitt]:
+            eigene.remove_section(abschnitt)
+    with open(datei, "w", encoding="utf-8") as f:
+        f.write("; Eigene Einstellungen - ueberschreiben monitor.ini, werden nicht hochgeladen\n")
+        eigene.write(f)
+
+
+def pruefe_limits(soft, hard):
+    """Wirft ValueError, wenn die Grenzwerte nicht zusammenpassen."""
+    if soft < 0 or hard < 0:
+        raise ValueError("Grenzwerte duerfen nicht negativ sein")
+    if soft >= hard:
+        raise ValueError("Softlimit muss kleiner als Hardlimit sein")
 
 
 def richte_log_ein(config):
@@ -239,14 +283,24 @@ def setze_limits(config, eintraege):
             soft, hard = float(soft), float(hard)
         except ValueError:
             sys.exit(f"Ungueltiges Limit '{eintrag}' (erwartet z. B. ram=70:90)")
-        if name not in CHECKS or name == "users" or soft >= hard:
-            sys.exit(f"Ungueltiges Limit '{eintrag}' (Name pruefen, Soft muss kleiner als Hard sein)")
+        if name not in CHECKS or name == "users":
+            sys.exit(f"Ungueltiges Limit '{eintrag}' (unbekannter Messwert)")
+        try:
+            pruefe_limits(soft, hard)
+        except ValueError as fehler:
+            sys.exit(f"Ungueltiges Limit '{eintrag}' ({fehler})")
         config["limits"][f"{name}_soft"] = str(soft)
         config["limits"][f"{name}_hard"] = str(hard)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Prueft Client-Werte gegen Soft-/Hardlimits.")
+    parser = argparse.ArgumentParser(
+        description="Prueft Client-Werte gegen Soft-/Hardlimits.",
+        epilog="Beispiele:\n"
+               "  py monitor.py --intervall 60\n"
+               "  py monitor.py --simuliere ram=97\n"
+               "  py monitor.py --nur ram disk --limit ram=70:90",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(ORDNER / "monitor.ini"), help="Pfad zur INI-Datei")
     parser.add_argument("--simuliere", nargs="*", default=[], metavar="WERT=ZAHL",
                         help="Messwert vorgeben, z. B. ram=97 disk=90")

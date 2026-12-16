@@ -33,7 +33,7 @@ Lernfeld-8/
 ├── Start.bat                     Doppelklick: startet die GUI
 ├── gui/
 │   ├── gui_start.py              GUI: ein Reiter pro Skript, Live-Ausgabe, "Alle starten"
-│   └── verlauf.py                Verlaufsgrafik der Messwerte aus monitor.log
+│   └── verlauf.py                Verlaufsgrafik: Live-Messung, Tooltip, Intervall und Grenzwerte einstellbar
 ├── skripte/
 │   ├── prozess_anzahl.py         Messwert 2: Anzahl laufender Prozesse
 │   ├── ram_prozesse.py           Messwert 3: welcher Prozess belegt wie viel RAM
@@ -76,7 +76,8 @@ py client-monitoring/monitor.py --simuliere ram=97      # Alarm vorführen
 
 # Zentrale und Grafik
 py client-monitoring/zentrale/zentrale.py               # danach http://localhost:8000 öffnen
-py gui/verlauf.py                                       # Verlauf aus monitor.log
+py gui/verlauf.py                                       # Verlauf + Live-Messung (Intervall im Fenster einstellbar)
+py gui/verlauf.py --intervall 10 --ohne-messung        # andere Intervalle / nur anzeigen
 ```
 
 Beispielausgabe von `monitor.py --simuliere ram=97`:
@@ -85,7 +86,7 @@ Beispielausgabe von `monitor.py --simuliere ram=97`:
 2026-12-16 00:31:00 CRITICAL pc1 Arbeitsspeicher belegt in %: 97.0 [HARDLIMIT] (Soft 80 / Hard 95)
 ```
 
-Die Grenzwerte stehen in [`client-monitoring/monitor.ini`](client-monitoring/monitor.ini) und lassen sich ohne Codeänderung anpassen.
+Die Standard-Grenzwerte stehen in [`client-monitoring/monitor.ini`](client-monitoring/monitor.ini). Jeder kann sie ohne Code für seinen Rechner ändern: in der Verlaufsgrafik über **Grenzwerte …**. Die eigenen Werte landen in `client-monitoring/monitor.local.ini`, die nicht ins Repo hochgeladen wird. Dort speichert die Grafik auch das Messintervall (**Messen alle … Sekunden/Minuten**).
 
 ## Anforderungen und Nachweis
 
@@ -99,7 +100,8 @@ Die Grenzwerte stehen in [`client-monitoring/monitor.ini`](client-monitoring/mon
 | Log mit Datum, Uhrzeit, Hostname | `monitor.log` | `test_verlauf.py` (Log-Format) |
 | Alarm per Mail mit Sperrzeit | `monitor.py` → SMTP (Mailpit) | Integrationstest, Endtest auf VMs |
 | Kommandozeilenparameter, Hilfe `-h` | argparse in allen Skripten (`--nur`, `--limit`, `--top`) | `test_messwert3_parameter.py` |
-| Grafische Darstellung | `gui/verlauf.py`, Zentrale im Browser | `test_verlauf.py` |
+| Grafische Darstellung | `gui/verlauf.py` (Live-Messung, Tooltip pro Punkt), Zentrale im Browser | `test_verlauf.py` |
+| Einstellungen ohne Code | Intervall und Grenzwerte in `gui/verlauf.py`, `monitor.local.ini` | `test_einstellungen.py` |
 | Automatische Tests | `.github/workflows/tests.yml` | Badge oben, Reiter **Actions** |
 
 ## Tests
@@ -115,7 +117,8 @@ py -m pytest -v
 | `test_prozess_anzahl.py` | Zählen der Prozesse, häufigste Programme, echter Wert > 0 |
 | `test_client_monitoring.py` | `bewerte()` (OK/Soft/Hard), Simulation, Eingabeprüfung der Zentrale |
 | `test_messwert3_parameter.py` | Messwert 3, `--limit` und `--nur` |
-| `test_verlauf.py` | Log-Parser der Verlaufsgrafik |
+| `test_verlauf.py` | Log-Parser, y-Achse, Tooltip und Live-Messung der Verlaufsgrafik |
+| `test_einstellungen.py` | Intervall-Umrechnung, Prüfung der Grenzwerte, Speichern in `monitor.local.ini` |
 | `test_integration.py` | startet eine echte Zentrale, ruft `monitor.py` auf und prüft, ob die Meldung ankommt |
 
 ### Automatisch auf GitHub (CI)

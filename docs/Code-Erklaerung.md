@@ -371,205 +371,220 @@ Auslastung: 38.3 %
 
 | Zeile | Code | Erklärung |
 |---:|---|---|
-| 1–22 | `"""`<br>`monitor.py - Alarmlogik fuer LF8 Szenario B`<br>`Misst die Werte des Clients (ueber client_check.py), vergleicht sie mit`<br>`Soft- und Hardlimit aus monitor.ini und reagiert:`<br>`    OK          -> Eintrag ins Log (INFO)`<br>`    Softlimit   -> Warnung ins Log (WARNING)`<br>`    Hardlimit   -> Log (CRITICAL) + Alarm-Mail per SMTP`<br>`                   (pro Wert nur eine Mail, bis er wieder normal ist oder die`<br>`                    Sperrzeit aus monitor.ini abgelaufen ist)`<br>`    Entwarnung  -> Wert faellt wieder unter das Hardlimit: Log + Entwarnungs-Mail`<br>`Zusaetzlich gehen alle Messwerte jeder Runde als JSON an die Zentrale`<br>`(zentrale/zentrale.py), die alle Clients an einer Stelle sammelt.`<br>`Aufruf:`<br>`    py monitor.py                       # einmal messen und pruefen`<br>`    py monitor.py --simuliere ram=97    # Testwert vorgeben (fuer Vorfuehrung)`<br>`    py monitor.py --intervall 60        # alle 60 Sekunden pruefen (Strg+C beendet)`<br>`Rueckgabewert (Exit-Code): 0 = alles OK, 1 = Softlimit, 2 = Hardlimit`<br>`"""` | Docstring: beschreibt die Alarmlogik (OK → Log, Softlimit → Warnung, Hardlimit → Log + Mail, Entwarnung), die Zentrale, die Aufrufvarianten und die Exit-Codes 0/1/2. |
-| 23 | `import argparse` | `argparse`: wertet Kommandozeilen-Parameter aus (`--simuliere`, `--intervall`, `--config`). |
-| 24 | `import configparser` | `configparser`: liest die INI-Datei `monitor.ini`. |
-| 25 | `import json` | `json`: wandelt Daten in JSON-Text um und zurück (Zentrale, Statusdatei). |
-| 26 | `import logging` | `logging`: schreibt Log-Einträge mit Zeitstempel und Stufe (INFO, WARNING, CRITICAL …). |
-| 27 | `import os` | `os`: hier für Umgebungsvariablen (SMTP-Passwort). |
-| 28 | `import smtplib` | `smtplib`: verschickt E-Mails über das Protokoll SMTP (Simple Mail Transfer Protocol). |
-| 29 | `import socket` | `socket`: liefert den Hostnamen. |
-| 30 | `import sys` | `sys`: für `sys.exit()` (Programm mit Exit-Code beenden) und `sys.stderr`. |
-| 31 | `import time` | `time`: für Zeitstempel in Sekunden (`time.time()`) und Wartezeiten. |
-| 32 | `import urllib.error` | `urllib.error`: Fehlerklassen für HTTP-Anfragen. |
-| 33 | `import urllib.request` | `urllib.request`: schickt HTTP-Anfragen an die Zentrale. Das geht ohne Zusatzbibliothek. |
-| 34 | `from datetime import datetime` | `datetime`: Zeitstempel im ISO-Format für die Zentrale. |
-| 35 | `from email.message import EmailMessage` | `EmailMessage`: baut eine E-Mail mit Betreff, Absender, Empfänger und Text zusammen. |
-| 36 | `from pathlib import Path` | `Path`: für Dateipfade. |
-| 38 | `from client_check import CHECKS` | Importiert das Dictionary `CHECKS` aus `client_check.py`. So werden die Messfunktionen wiederverwendet und nicht doppelt programmiert (DRY, „Don't repeat yourself“). |
-| 40 | `ORDNER = Path(__file__).resolve().parent` | Ordner, in dem `monitor.py` liegt. `.resolve()` macht den Pfad absolut, `.parent` nimmt den Ordner. So funktionieren alle Pfade, egal aus welchem Ordner das Skript gestartet wird. |
-| 41 | `STATUS_DATEI = ORDNER / "alarm_status.json"` | Pfad der Statusdatei `alarm_status.json`. Der Operator `/` verbindet bei `Path` Ordner und Dateiname. |
-| 42 | `OK, SOFT, HARD = 0, 1, 2` | Drei Konstanten für die Zustände: OK = 0, SOFT = 1, HARD = 2. Weil es Zahlen sind, lässt sich mit `max()` der schlimmste Zustand bestimmen. Sie sind auch die Exit-Codes. |
-| 43 | `STATUS_TEXT = {OK: "OK", SOFT: "SOFTLIMIT", HARD: "HARDLIMIT"}` | Dictionary, das jeder Zustandszahl einen lesbaren Text zuordnet. |
-| 45 | `log = logging.getLogger("monitor")` | Erzeugt einen benannten Logger „monitor“. Alle Log-Ausgaben laufen über dieses Objekt. |
-| 48 | `def lade_config(pfad):` | Funktion `lade_config`: liest die Konfiguration. |
-| 49 | `    config = configparser.ConfigParser()` | Erzeugt einen leeren INI-Parser. |
-| 51 | `    config.BOOLEAN_STATES = {**config.BOOLEAN_STATES, "ja": True, "nein": False}` | Erweitert die erlaubten Wahrheitswerte um die deutschen Wörter „ja“ und „nein“. `**` entpackt das vorhandene Dictionary in ein neues. |
-| 53 | `    if not config.read(pfad, encoding="utf-8-sig"):` | Liest die Datei. `utf-8-sig` verträgt auch ein BOM (unsichtbares Zeichen am Dateianfang, das manche Windows-Editoren schreiben). `read()` gibt eine leere Liste zurück, wenn die Datei fehlt … |
-| 54 | `        sys.exit(f"Konfigurationsdatei nicht gefunden: {pfad}")` | … dann beendet `sys.exit()` das Programm mit einer Fehlermeldung. |
-| 55 | `    return config` | Gibt die gelesene Konfiguration zurück. |
-| 58 | `def richte_log_ein(config):` | Funktion `richte_log_ein`: richtet die Log-Ausgabe ein. |
-| 59 | `    datei = ORDNER / config.get("log", "datei", fallback="monitor.log")` | Liest den Dateinamen der Log-Datei aus `[log] datei`. `fallback` gilt, falls der Eintrag fehlt. |
-| 60 | `    format_ = logging.Formatter("%(asctime)s %(levelname)-8s %(message)s", "%Y-%m-%d %H:%M:%S")` | Legt das Format jeder Log-Zeile fest: Zeit, Stufe (auf 8 Zeichen aufgefüllt) und Meldung. |
-| 61 | `    handlers = [logging.FileHandler(datei, encoding="utf-8")]` | Erster Ausgabeweg (Handler): die Log-Datei. |
-| 62 | `    if sys.stderr:  # ohne Konsole (pyw, Aufgabenplanung) nur in die Datei schreiben` | `sys.stderr` ist `None`, wenn kein Konsolenfenster existiert (z. B. bei `pyw.exe` oder in der Aufgabenplanung). Nur wenn es eine Konsole gibt … |
-| 63 | `        handlers.append(logging.StreamHandler())` | … kommt ein zweiter Handler für die Bildschirmausgabe dazu. |
-| 64 | `    for handler in handlers:` | Für jeden Handler: |
-| 65 | `        handler.setFormatter(format_)` | Format setzen. |
-| 66 | `        log.addHandler(handler)` | Handler beim Logger anmelden. |
-| 67 | `    log.setLevel(logging.INFO)` | Ab Stufe INFO wird alles geloggt (DEBUG würde ignoriert). |
-| 70 | `def bewerte(wert, soft, hard):` | Funktion `bewerte`: vergleicht einen Messwert mit Soft- und Hardlimit. |
-| 71 | `    """Vergleicht einen Messwert mit seinen Limits."""` | Docstring. |
-| 72 | `    if wert >= hard:` | Ist der Wert mindestens so groß wie das Hardlimit … |
-| 73 | `        return HARD` | … wird HARD zurückgegeben. Mit `return` endet die Funktion sofort. |
-| 74 | `    if wert >= soft:` | Sonst: Ist er mindestens so groß wie das Softlimit … |
-| 75 | `        return SOFT` | … wird SOFT zurückgegeben. |
-| 76 | `    return OK` | Sonst ist alles OK. |
-| 79 | `def messe(simuliert, nur=None):` | Funktion `messe`: liest alle Messwerte. `simuliert` enthält vorgegebene Testwerte, `nur` optional die Namen der Werte, die gemessen werden sollen (#24, Parameter `--nur`). |
-| 80 | `    """Liest alle Werte, die ein Limit haben koennen (nicht 'users'), oder nur die aus 'nur'."""` | Docstring. |
-| 81 | `    werte = {}` | Leeres Dictionary für die Ergebnisse. |
-| 82 | `    for name, (_, funktion) in CHECKS.items():` | Läuft über alle Einträge aus `CHECKS`. `(_, funktion)` entpackt das Paar und verwirft den Anzeigetext. |
-| 83 | `        if name == "users" or (nur and name not in nur):` | Übersprungen werden die Benutzerliste (sie hat keine Grenzwerte) und, falls `nur` gesetzt ist, alle Werte, die nicht ausgewählt wurden … |
-| 84 | `            continue` | … also wird sie mit `continue` übersprungen. |
-| 85 | `        werte[name] = simuliert[name] if name in simuliert else funktion()` | Gibt es einen simulierten Wert, wird er genommen, sonst wird gemessen. Anders als früher (`simuliert.get(name, funktion())`) wird die Messfunktion jetzt **nur** aufgerufen, wenn sie gebraucht wird. Das spart z. B. bei der CPU 1 Sekunde pro Simulation. |
-| 86 | `    return werte` | Gibt alle Werte zurück. |
-| 89 | `def sende_mail(config, betreff, zeilen, art="Alarm"):` | Funktion `sende_mail`: verschickt eine Alarm- oder Entwarnungs-Mail. |
-| 90 | `    """Schickt eine Mail per SMTP. Gibt True zurueck, wenn sie raus ist."""` | Docstring. |
-| 91 | `    smtp = config["smtp"]` | Holt den Abschnitt `[smtp]` aus der INI-Datei. |
-| 92 | `    if not smtp.getboolean("aktiv", fallback=False):` | Ist SMTP in der INI-Datei abgeschaltet … |
-| 93 | `        log.info("SMTP deaktiviert, keine %s-Mail gesendet", art)` | … wird das geloggt … |
-| 94 | `        return False` | … und die Funktion gibt False zurück (keine Mail gesendet). |
-| 96 | `    nachricht = EmailMessage()` | Erstellt ein leeres E-Mail-Objekt. |
-| 97 | `    nachricht["Subject"] = betreff` | Setzt den Betreff. |
-| 98 | `    nachricht["From"] = smtp.get("absender")` | Setzt den Absender aus der INI-Datei. |
-| 99 | `    nachricht["To"] = smtp.get("empfaenger")` | Setzt den Empfänger aus der INI-Datei. |
-| 100 | `    nachricht.set_content("\n".join(zeilen + ["", "Diese Mail wurde automatisch von monitor.py gesendet."]))` | Setzt den Mailtext: die Zeilen plus Leerzeile und Hinweis, mit Zeilenumbrüchen (`\n`) verbunden. |
-| 102 | `    try:` | `try`: Fehler in diesem Block werden abgefangen und nicht als Absturz behandelt. |
-| 103 | `        with smtplib.SMTP(smtp.get("host"), smtp.getint("port"), timeout=10) as server:` | Baut eine Verbindung zum SMTP-Server auf (Host und Port aus der INI-Datei, Timeout 10 s). Mit `with` wird die Verbindung am Ende automatisch geschlossen. |
-| 104 | `            if smtp.getboolean("starttls", fallback=False):` | Ist STARTTLS eingeschaltet … |
-| 105 | `                server.starttls()` | … wird die Verbindung verschlüsselt. |
-| 106 | `            benutzer = smtp.get("benutzer", fallback="").strip()` | Liest den Benutzernamen. `.strip()` entfernt Leerzeichen. |
-| 107 | `            if benutzer:` | Nur wenn ein Benutzer eingetragen ist … |
-| 108 | `                server.login(benutzer, os.environ.get("LF8_SMTP_PASSWORT", ""))` | … erfolgt die Anmeldung. Das Passwort kommt aus der Umgebungsvariable `LF8_SMTP_PASSWORT` und steht nie in der Datei (Sicherheit). |
-| 109 | `            server.send_message(nachricht)` | Verschickt die Mail. |
-| 110 | `        log.info("%s-Mail an %s gesendet", art, smtp.get("empfaenger"))` | Loggt den Erfolg. |
-| 111 | `        return True` | Gibt True zurück. |
-| 112 | `    except (OSError, smtplib.SMTPException) as fehler:` | Fängt Netzwerkfehler (`OSError`, z. B. „Verbindung verweigert“) und SMTP-Fehler ab … |
-| 113 | `        log.error("%s-Mail konnte nicht gesendet werden: %s", art, fehler)` | … loggt sie als ERROR … |
-| 114 | `        return False` | … und gibt False zurück. Das Monitoring läuft trotzdem weiter. |
-| 117 | `def sende_an_zentrale(config, daten):` | Funktion `sende_an_zentrale`: schickt die Messwerte an die Zentrale. |
-| 118 | `    """Schickt die Messwerte dieser Runde als JSON an die Zentrale (HTTP POST)."""` | Docstring. |
-| 119 | `    if not config.getboolean("zentrale", "aktiv", fallback=False):` | Ist die Zentrale in der INI-Datei abgeschaltet … |
-| 120 | `        return` | … passiert nichts. |
-| 121 | `    url = config.get("zentrale", "url")` | Liest die URL der Zentrale. |
-| 122–124 | `    anfrage = urllib.request.Request(`<br>`        url, data=json.dumps(daten).encode("utf-8"),`<br>`        headers={"Content-Type": "application/json"}, method="POST")` | Baut eine HTTP-POST-Anfrage: Die Daten werden in JSON umgewandelt und als UTF-8-Bytes kodiert, der Header sagt dem Server, dass JSON kommt. |
-| 125 | `    try:` | Fehler abfangen: |
-| 126 | `        with urllib.request.urlopen(anfrage, timeout=5) as antwort:` | Schickt die Anfrage (Timeout 5 s) … |
-| 127 | `            antwort.read()` | … und liest die Antwort, damit die Verbindung sauber abgeschlossen wird. |
-| 128 | `    except (OSError, urllib.error.URLError) as fehler:` | Ist die Zentrale nicht erreichbar … |
-| 130 | `        log.warning("Zentrale %s nicht erreichbar: %s", url, fehler)` | … gibt es nur eine Warnung im Log. Das lokale Log bleibt die Rückfallebene (Fallback). |
-| 133 | `def lade_status():` | Funktion `lade_status`: liest, wann zuletzt für welchen Wert eine Alarm-Mail ging. |
-| 134 | `    """Merkt sich, wann zuletzt fuer welchen Wert eine Alarm-Mail ging (gegen Mail-Flut)."""` | Docstring. |
-| 135 | `    try:` | Versuchen: |
-| 136 | `        return json.loads(STATUS_DATEI.read_text(encoding="utf-8"))` | Datei lesen und den JSON-Text in ein Dictionary umwandeln. |
-| 137 | `    except (OSError, ValueError):` | Fehlt die Datei (`OSError`) oder ist sie kaputt (`ValueError`) … |
-| 138 | `        return {}` | … wird mit einem leeren Status weitergemacht. |
-| 141 | `def speichere_status(status):` | Funktion `speichere_status`: speichert den Status für die nächste Runde. |
-| 142 | `    try:` | Versuchen: |
-| 143 | `        STATUS_DATEI.write_text(json.dumps(status), encoding="utf-8")` | Dictionary als JSON in die Datei schreiben. |
-| 144 | `    except OSError as fehler:` | Bei einem Schreibfehler … |
-| 145 | `        log.error("Alarm-Status konnte nicht gespeichert werden: %s", fehler)` | … wird nur ein Fehler geloggt. |
-| 148 | `def pruefe(config, simuliert, nur=None):` | Funktion `pruefe`: eine komplette Prüfrunde. Das ist das Herzstück. Mit `nur` wird die Auswahl aus `--nur` an `messe` weitergereicht. |
-| 149 | `    """Eine Pruefrunde. Gibt den schlimmsten Status zurueck."""` | Docstring. |
-| 150 | `    host = socket.gethostname()` | Hostname des Rechners. |
-| 151 | `    limits = config["limits"]` | Abschnitt `[limits]` aus der INI-Datei. |
-| 152 | `    schlimmster = OK` | Startwert: OK. Am Ende steht hier der schlimmste Zustand dieser Runde. |
-| 153 | `    alarme = []          # Zeilen fuer die Alarm-Mail` | Liste für die Zeilen der Alarm-Mail. |
-| 154 | `    mail_fuer = []       # Namen der Werte, fuer die jetzt eine Alarm-Mail geht` | Liste der Werte, für die jetzt eine Mail rausgeht. |
-| 155 | `    unterdrueckt = []    # Texte der Werte, deren Mail wegen Sperrzeit entfaellt` | Liste der Werte, deren Mail wegen der Sperrzeit entfällt. |
-| 156 | `    entwarnungen = []    # Zeilen fuer die Entwarnungs-Mail` | Liste für die Zeilen der Entwarnungs-Mail. |
-| 157 | `    ergebnisse = {}      # fuer die Zentrale` | Dictionary mit allen Ergebnissen für die Zentrale. |
-| 162 | `    minuten = config.getfloat("alarm", "sperrzeit_minuten", fallback=60)` | Sperrzeit in Minuten aus `[alarm]`, Standard 60. |
-| 163 | `    jetzt = time.time()` | Aktuelle Zeit in Sekunden seit 1970 (Unix-Zeit). |
-| 164 | `    status_alt = {} if simuliert else lade_status()` | Alter Status aus der Datei. Bei einer Simulation wird er ignoriert (leeres Dictionary). |
-| 165 | `    status_neu = {}` | Neuer Status, der am Ende gespeichert wird. |
-| 167 | `    for name, wert in messe(simuliert, nur).items():` | Schleife über alle gemessenen bzw. ausgewählten Messwerte (Name und Wert). |
-| 168 | `        if f"{name}_soft" not in limits:` | Gibt es für den Wert kein Limit in der INI-Datei … |
-| 169 | `            continue` | … wird er übersprungen. |
-| 170 | `        soft = limits.getfloat(f"{name}_soft")` | Softlimit lesen (als Kommazahl). |
-| 171 | `        hard = limits.getfloat(f"{name}_hard")` | Hardlimit lesen. |
-| 172 | `        status = bewerte(wert, soft, hard)` | Zustand bestimmen (OK, SOFT oder HARD). |
-| 173 | `        text = CHECKS[name][0]` | Anzeigetext aus `CHECKS`. |
-| 174 | `        meldung = f"{host} {text}: {wert} [{STATUS_TEXT[status]}] (Soft {soft:g} / Hard {hard:g})"` | Baut die Log-Meldung. `:g` lässt unnötige Nachkommastellen weg (95.0 wird 95). |
-| 175–176 | `        ergebnisse[name] = {"text": text, "wert": wert, "status": STATUS_TEXT[status],`<br>`                            "soft": soft, "hard": hard}` | Speichert das Ergebnis für die Zentrale. |
-| 178 | `        if status == HARD:` | Ist das Hardlimit überschritten: |
-| 179 | `            log.critical(meldung)` | Log-Eintrag mit Stufe CRITICAL. |
-| 180 | `            letzte_mail = status_alt.get(name)` | Wann ging die letzte Mail für diesen Wert? `None`, wenn noch keine. |
-| 181 | `            if letzte_mail is None or jetzt - letzte_mail >= minuten * 60:` | Noch nie eine Mail **oder** die Sperrzeit ist abgelaufen (Minuten × 60 = Sekunden): |
-| 182 | `                alarme.append(f"  {text}: {wert} (Hardlimit {hard:g})")` | Zeile für die Alarm-Mail vormerken. |
-| 183 | `                mail_fuer.append(name)` | Wert in die Liste „Mail geht raus“ eintragen. |
-| 184 | `            else:` | Sonst, also innerhalb der Sperrzeit: |
-| 185 | `                status_neu[name] = letzte_mail` | Den alten Zeitpunkt behalten, damit die Sperre bestehen bleibt. |
-| 186 | `                unterdrueckt.append(text)` | Merken, dass die Mail unterdrückt wird. Das verhindert eine Mail-Flut. |
-| 187 | `        else:` | Sonst (kein Hardlimit): |
-| 188 | `            if status == SOFT:` | Bei Softlimit … |
-| 189 | `                log.warning(meldung)` | … Log-Eintrag WARNING. |
-| 190 | `            else:` | Sonst (OK) … |
-| 191 | `                log.info(meldung)` | … Log-Eintrag INFO. |
-| 192 | `            if name in status_alt:` | Stand der Wert vorher im Alarmstatus (es ging also eine Alarm-Mail) … |
-| 194 | `                log.info("Entwarnung: %s wieder unter dem Hardlimit", text)` | … wird die Entwarnung geloggt … |
-| 195 | `                entwarnungen.append(f"  {text}: {wert} (Hardlimit {hard:g}, jetzt {STATUS_TEXT[status]})")` | … und eine Zeile für die Entwarnungs-Mail vorgemerkt. |
-| 196 | `        schlimmster = max(schlimmster, status)` | Merkt sich den schlimmsten Zustand der Runde. Hier zahlt es sich aus, dass die Zustände Zahlen sind. |
-| 198 | `    if alarme:` | Gibt es Alarme: |
-| 199 | `        zeilen = [f"Auf dem Client {host} wurde ein Hardlimit ueberschritten:", ""] + alarme` | Text der Alarm-Mail zusammenbauen. |
-| 200 | `        if sende_mail(config, f"[LF8-Monitoring] HARDLIMIT auf {host}", zeilen, "Alarm"):` | Mail senden. Nur wenn das klappt … |
-| 201 | `            for name in mail_fuer:` | … wird für jeden betroffenen Wert … |
-| 202 | `                status_neu[name] = jetzt` | … der aktuelle Zeitpunkt gespeichert. Damit beginnt die Sperrzeit. |
-| 203 | `    if unterdrueckt:` | Gab es unterdrückte Mails … |
-| 204–205 | `        log.info("Keine neue Mail fuer %s (Sperrzeit %g min, Mail wurde schon gesendet)",`<br>`                 ", ".join(unterdrueckt), minuten)` | … wird im Log vermerkt, für welche Werte und warum. |
-| 206 | `    if entwarnungen:` | Gibt es Entwarnungen … |
-| 207 | `        zeilen = [f"Auf dem Client {host} ist wieder alles unter dem Hardlimit:", ""] + entwarnungen` | … wird der Text der Entwarnungs-Mail gebaut … |
-| 208 | `        sende_mail(config, f"[LF8-Monitoring] ENTWARNUNG auf {host}", zeilen, "Entwarnungs")` | … und die Mail gesendet. |
-| 209 | `    if not simuliert:` | Nur im Echtbetrieb (keine Simulation) … |
-| 210 | `        speichere_status(status_neu)` | … wird der neue Status gespeichert. |
-| 212–218 | `    sende_an_zentrale(config, {`<br>`        "zeit": datetime.now().isoformat(timespec="seconds"),`<br>`        "host": host,`<br>`        "gesamt": STATUS_TEXT[schlimmster],`<br>`        "simuliert": bool(simuliert),`<br>`        "werte": ergebnisse,`<br>`    })` | Schickt alle Werte der Runde als JSON an die Zentrale: Zeit, Host, Gesamtstatus, ob simuliert, alle Einzelwerte. |
-| 219 | `    return schlimmster` | Gibt den schlimmsten Zustand zurück. Er wird später zum Exit-Code. |
-| 222 | `def lies_simulation(eintraege):` | Funktion `lies_simulation`: wandelt Testwerte von der Kommandozeile um. |
-| 223 | `    """Wandelt z. B. ['ram=97', 'cpu=50'] in {'ram': 97.0, 'cpu': 50.0} um."""` | Docstring mit Beispiel. |
-| 224 | `    ergebnis = {}` | Leeres Ergebnis-Dictionary. |
-| 225 | `    for eintrag in eintraege:` | Für jeden Eintrag wie „ram=97“: |
-| 226 | `        name, _, wert = eintrag.partition("=")` | `partition("=")` teilt am Gleichheitszeichen in Name, „=“ und Wert. Das `=` wird mit `_` verworfen. |
-| 227 | `        if name not in CHECKS or name == "users" or not wert:` | Ist der Name unbekannt, ist es „users“ oder fehlt der Wert … |
-| 228 | `            sys.exit(f"Ungueltige Simulation: {eintrag} (Beispiel: ram=97)")` | … bricht das Programm mit einer Fehlermeldung ab. |
-| 229 | `        ergebnis[name] = float(wert)` | Sonst wird der Wert als Kommazahl gespeichert. |
-| 230 | `    return ergebnis` | Gibt die Simulationswerte zurück. |
-| 233 | `def setze_limits(config, eintraege):` | Funktion `setze_limits` (#24): überschreibt Limits aus `monitor.ini` für diesen einen Aufruf, z. B. `--limit ram=70:90`. Die Datei selbst wird nicht verändert. |
-| 234 | `    """Ueberschreibt Limits aus der INI per Kommandozeile, z. B. ['ram=70:90']."""` | Docstring. |
-| 235 | `    for eintrag in eintraege:` | Für jeden Eintrag wie „ram=70:90“: |
-| 236 | `        name, _, grenzen = eintrag.partition("=")` | `partition("=")` teilt in Name („ram“) und Grenzen („70:90“). |
-| 237 | `        soft, _, hard = grenzen.partition(":")` | `partition(":")` teilt die Grenzen in Soft („70“) und Hard („90“). |
-| 238 | `        try:` | Versuchen: |
-| 239 | `            soft, hard = float(soft), float(hard)` | Beide Texte in Kommazahlen umwandeln. |
-| 240 | `        except ValueError:` | Klappt das nicht (z. B. „ram=70“ ohne Hardlimit) … |
-| 241 | `            sys.exit(f"Ungueltiges Limit '{eintrag}' (erwartet z. B. ram=70:90)")` | … bricht das Programm mit einer verständlichen Meldung ab. |
-| 242 | `        if name not in CHECKS or name == "users" or soft >= hard:` | Unbekannter Name, „users“ oder Softlimit nicht kleiner als Hardlimit … |
-| 243 | `            sys.exit(f"Ungueltiges Limit '{eintrag}' (Name pruefen, Soft muss kleiner als Hard sein)")` | … ergibt ebenfalls einen Abbruch mit Meldung. |
-| 244 | `        config["limits"][f"{name}_soft"] = str(soft)` | Softlimit in die geladene Konfiguration schreiben (nur im Arbeitsspeicher). `configparser` speichert Werte als Text, deshalb `str()`. |
-| 245 | `        config["limits"][f"{name}_hard"] = str(hard)` | Hardlimit ebenso. |
-| 248 | `def main():` | Hauptprogramm. |
-| 249 | `    parser = argparse.ArgumentParser(description="Prueft Client-Werte gegen Soft-/Hardlimits.")` | Parser mit Beschreibung. |
-| 250 | `    parser.add_argument("--config", default=str(ORDNER / "monitor.ini"), help="Pfad zur INI-Datei")` | Parameter `--config`: Pfad zur INI-Datei, Standard ist `monitor.ini` neben dem Skript. |
-| 251–252 | `    parser.add_argument("--simuliere", nargs="*", default=[], metavar="WERT=ZAHL",`<br>`                        help="Messwert vorgeben, z. B. ram=97 disk=90")` | Parameter `--simuliere`: beliebig viele Werte (`nargs="*"`), z. B. `ram=97 disk=90`. |
-| 253–254 | `    parser.add_argument("--intervall", type=int, default=0,`<br>`                        help="alle N Sekunden wiederholen (0 = nur einmal)")` | Parameter `--intervall`: ganze Zahl in Sekunden. 0 heißt nur einmal prüfen. |
-| 255–256 | `    parser.add_argument("--nur", nargs="+", choices=[n for n in CHECKS if n != "users"], metavar="WERT",`<br>`                        help="nur diese Messwerte pruefen, z. B. --nur ram disk")` | Parameter `--nur` (#24): ein oder mehrere Messwerte (`nargs="+"`). Erlaubt sind nur die Namen aus `CHECKS` außer „users“, Tippfehler lehnt argparse also selbst ab. Beispiel: `--nur ram disk`. |
-| 257–258 | `    parser.add_argument("--limit", nargs="*", default=[], metavar="WERT=SOFT:HARD",`<br>`                        help="Limits fuer diesen Aufruf setzen, z. B. --limit ram=70:90 disk=80:90")` | Parameter `--limit` (#24): beliebig viele Einträge im Format `WERT=SOFT:HARD`, z. B. `--limit ram=70:90 disk=80:90`. |
-| 259 | `    args = parser.parse_args()` | Parameter einlesen. |
-| 261 | `    config = lade_config(args.config)` | Konfiguration laden. |
-| 262 | `    richte_log_ein(config)` | Logging einrichten. |
-| 263 | `    setze_limits(config, args.limit)` | Wendet die Limits aus `--limit` auf die Konfiguration an, bevor geprüft wird. |
-| 264 | `    simuliert = lies_simulation(args.simuliere)` | Simulationswerte umwandeln. |
-| 265 | `    if simuliert:` | Gibt es welche … |
-| 266 | `        log.info("Simulation aktiv: %s", simuliert)` | … wird das geloggt. |
-| 268 | `    if args.intervall <= 0:` | Ist kein Intervall angegeben … |
-| 269 | `        sys.exit(pruefe(config, simuliert, args.nur))` | … läuft genau eine Runde (nur mit den Werten aus `--nur`, falls angegeben). Ihr Ergebnis (0/1/2) wird als Exit-Code zurückgegeben. Das ist wichtig für die Aufgabenplanung und andere Skripte. |
-| 271 | `    try:` | Sonst: Dauerbetrieb. |
-| 272 | `        while True:` | Endlosschleife: |
-| 273 | `            pruefe(config, simuliert, args.nur)` | Prüfrunde (mit derselben Auswahl) … |
-| 274 | `            time.sleep(args.intervall)` | … dann `intervall` Sekunden warten. |
-| 275 | `    except KeyboardInterrupt:` | Bei Strg + C … |
-| 276 | `        log.info("Monitoring beendet")` | … wird sauber beendet und das ins Log geschrieben. |
-| 279 | `if __name__ == "__main__":` | Startet `main()` nur bei direktem Aufruf. |
-| 280 | `    main()` | Aufruf. |
+| 1–27 | `"""`<br>`monitor.py - Alarmlogik fuer LF8 Szenario B`<br>`Misst die Werte des Clients (ueber client_check.py), vergleicht sie mit`<br>`Soft- und Hardlimit aus monitor.ini und reagiert:`<br>`    OK          -> Eintrag ins Log (INFO)`<br>`    Softlimit   -> Warnung ins Log (WARNING)`<br>`    Hardlimit   -> Log (CRITICAL) + Alarm-Mail per SMTP`<br>`                   (pro Wert nur eine Mail, bis er wieder normal ist oder die`<br>`                    Sperrzeit aus monitor.ini abgelaufen ist)`<br>`    Entwarnung  -> Wert faellt wieder unter das Hardlimit: Log + Entwarnungs-Mail`<br>`Zusaetzlich gehen alle Messwerte jeder Runde als JSON an die Zentrale`<br>`(zentrale/zentrale.py), die alle Clients an einer Stelle sammelt.`<br>`Aufruf:`<br>`    py monitor.py                       # einmal messen und pruefen`<br>`    py monitor.py --simuliere ram=97    # Testwert vorgeben (fuer Vorfuehrung)`<br>`    py monitor.py --intervall 60        # alle 60 Sekunden pruefen (Strg+C beendet)`<br>`    py monitor.py -h                    # alle Parameter mit Erklaerung anzeigen`<br>`Eigene Grenzwerte (z. B. aus der Verlaufsgrafik gespeichert) stehen in`<br>`monitor.local.ini neben monitor.ini. Sie ueberschreiben die Standardwerte und`<br>`werden nicht ins Repo hochgeladen.`<br>`Rueckgabewert (Exit-Code): 0 = alles OK, 1 = Softlimit, 2 = Hardlimit`<br>`"""` | Docstring: beschreibt die Alarmlogik (OK → Log, Softlimit → Warnung, Hardlimit → Log + Mail, Entwarnung), die Zentrale, die Aufrufvarianten (neu: `-h` zeigt alle Parameter) und die Exit-Codes 0/1/2. Neu ist der Hinweis auf `monitor.local.ini` für eigene Grenzwerte. |
+| 28 | `import argparse` | `argparse`: wertet Kommandozeilen-Parameter aus (`--simuliere`, `--intervall`, `--config`). |
+| 29 | `import configparser` | `configparser`: liest die INI-Datei `monitor.ini`. |
+| 30 | `import json` | `json`: wandelt Daten in JSON-Text um und zurück (Zentrale, Statusdatei). |
+| 31 | `import logging` | `logging`: schreibt Log-Einträge mit Zeitstempel und Stufe (INFO, WARNING, CRITICAL …). |
+| 32 | `import os` | `os`: hier für Umgebungsvariablen (SMTP-Passwort). |
+| 33 | `import smtplib` | `smtplib`: verschickt E-Mails über das Protokoll SMTP (Simple Mail Transfer Protocol). |
+| 34 | `import socket` | `socket`: liefert den Hostnamen. |
+| 35 | `import sys` | `sys`: für `sys.exit()` (Programm mit Exit-Code beenden) und `sys.stderr`. |
+| 36 | `import time` | `time`: für Zeitstempel in Sekunden (`time.time()`) und Wartezeiten. |
+| 37 | `import urllib.error` | `urllib.error`: Fehlerklassen für HTTP-Anfragen. |
+| 38 | `import urllib.request` | `urllib.request`: schickt HTTP-Anfragen an die Zentrale. Das geht ohne Zusatzbibliothek. |
+| 39 | `from datetime import datetime` | `datetime`: Zeitstempel im ISO-Format für die Zentrale. |
+| 40 | `from email.message import EmailMessage` | `EmailMessage`: baut eine E-Mail mit Betreff, Absender, Empfänger und Text zusammen. |
+| 41 | `from pathlib import Path` | `Path`: für Dateipfade. |
+| 43 | `from client_check import CHECKS` | Importiert das Dictionary `CHECKS` aus `client_check.py`. So werden die Messfunktionen wiederverwendet und nicht doppelt programmiert (DRY, „Don't repeat yourself“). |
+| 45 | `ORDNER = Path(__file__).resolve().parent` | Ordner, in dem `monitor.py` liegt. `.resolve()` macht den Pfad absolut, `.parent` nimmt den Ordner. So funktionieren alle Pfade, egal aus welchem Ordner das Skript gestartet wird. |
+| 46 | `STATUS_DATEI = ORDNER / "alarm_status.json"` | Pfad der Statusdatei `alarm_status.json`. Der Operator `/` verbindet bei `Path` Ordner und Dateiname. |
+| 47 | `OK, SOFT, HARD = 0, 1, 2` | Drei Konstanten für die Zustände: OK = 0, SOFT = 1, HARD = 2. Weil es Zahlen sind, lässt sich mit `max()` der schlimmste Zustand bestimmen. Sie sind auch die Exit-Codes. |
+| 48 | `STATUS_TEXT = {OK: "OK", SOFT: "SOFTLIMIT", HARD: "HARDLIMIT"}` | Dictionary, das jeder Zustandszahl einen lesbaren Text zuordnet. |
+| 50 | `log = logging.getLogger("monitor")` | Erzeugt einen benannten Logger „monitor“. Alle Log-Ausgaben laufen über dieses Objekt. |
+| 53 | `def eigene_ini(pfad):` | Funktion `eigene_ini`: liefert den Pfad der persönlichen Einstellungsdatei. |
+| 54 | `    """Pfad der persoenlichen Einstellungen: monitor.ini -> monitor.local.ini"""` | Docstring: aus `monitor.ini` wird `monitor.local.ini`. |
+| 55 | `    return Path(pfad).with_suffix(".local.ini")` | `with_suffix()` tauscht die Endung `.ini` gegen `.local.ini`. Die Datei liegt also immer direkt neben der Haupt-INI. |
+| 58 | `def lade_config(pfad):` | Funktion `lade_config`: liest die Konfiguration. |
+| 59 | `    config = configparser.ConfigParser()` | Erzeugt einen leeren INI-Parser. |
+| 61 | `    config.BOOLEAN_STATES = {**config.BOOLEAN_STATES, "ja": True, "nein": False}` | Erweitert die erlaubten Wahrheitswerte um die deutschen Wörter „ja“ und „nein“. `**` entpackt das vorhandene Dictionary in ein neues. |
+| 63 | `    if not config.read(pfad, encoding="utf-8-sig"):` | Liest die Datei. `utf-8-sig` verträgt auch ein BOM (unsichtbares Zeichen am Dateianfang, das manche Windows-Editoren schreiben). `read()` gibt eine leere Liste zurück, wenn die Datei fehlt … |
+| 64 | `        sys.exit(f"Konfigurationsdatei nicht gefunden: {pfad}")` | … dann beendet `sys.exit()` das Programm mit einer Fehlermeldung. |
+| 65–66 | `    # Eigene Werte (falls vorhanden) ueberschreiben die Standardwerte`<br>`    config.read(eigene_ini(pfad), encoding="utf-8-sig")` | Danach wird zusätzlich `monitor.local.ini` gelesen. Was dort steht, überschreibt den gleichnamigen Wert aus `monitor.ini`, alles andere bleibt Standard. Fehlt die Datei, macht `read()` einfach nichts (kein Abbruch). |
+| 67 | `    return config` | Gibt die gelesene Konfiguration zurück. |
+| 70 | `def speichere_eigene(pfad, aenderungen):` | Funktion `speichere_eigene`: schreibt eigene Einstellungen (z. B. aus der Verlaufsgrafik) in `monitor.local.ini`. |
+| 71–75 | `    """Schreibt eigene Einstellungen in monitor.local.ini.`<br>`    aenderungen: {"limits": {"ram_soft": "70", "ram_hard": None}, ...}`<br>`    None loescht den Eintrag wieder (dann gilt der Standardwert aus monitor.ini).`<br>`    """` | Docstring: Format der Änderungen. Der Wert `None` löscht einen Eintrag, dann gilt wieder der Standard. |
+| 76–78 | `    datei = eigene_ini(pfad)`<br>`    eigene = configparser.ConfigParser()`<br>`    eigene.read(datei, encoding="utf-8-sig")` | Pfad bestimmen und die vorhandenen eigenen Werte einlesen, damit nichts verloren geht, was schon gespeichert ist. |
+| 79–81 | `    for abschnitt, werte in aenderungen.items():`<br>`        if not eigene.has_section(abschnitt):`<br>`            eigene.add_section(abschnitt)` | Für jeden Abschnitt (z. B. `[limits]`, `[verlauf]`): Abschnitt anlegen, falls er noch fehlt. |
+| 82–86 | `        for schluessel, wert in werte.items():`<br>`            if wert is None:`<br>`                eigene.remove_option(abschnitt, schluessel)`<br>`            else:`<br>`                eigene[abschnitt][schluessel] = str(wert)` | Jeden Wert setzen, bei `None` den Eintrag entfernen. `str()` ist nötig, weil `configparser` nur Texte speichert. |
+| 87–88 | `        if not eigene[abschnitt]:`<br>`            eigene.remove_section(abschnitt)` | Ist ein Abschnitt danach leer, wird er ganz entfernt. |
+| 89–91 | `    with open(datei, "w", encoding="utf-8") as f:`<br>`        f.write("; Eigene Einstellungen - ueberschreiben monitor.ini, werden nicht hochgeladen\n")`<br>`        eigene.write(f)` | Datei neu schreiben: zuerst eine Kommentarzeile, dann alle Abschnitte mit `write()`. `with` schließt die Datei automatisch. |
+| 94 | `def pruefe_limits(soft, hard):` | Funktion `pruefe_limits`: gemeinsame Prüfung für `--limit` und andere Aufrufer. |
+| 95 | `    """Wirft ValueError, wenn die Grenzwerte nicht zusammenpassen."""` | Docstring. |
+| 96–97 | `    if soft < 0 or hard < 0:`<br>`        raise ValueError("Grenzwerte duerfen nicht negativ sein")` | Negative Grenzwerte ergeben keinen Sinn → `ValueError` mit Meldung. |
+| 98–99 | `    if soft >= hard:`<br>`        raise ValueError("Softlimit muss kleiner als Hardlimit sein")` | Softlimit muss kleiner als Hardlimit sein, sonst ebenfalls `ValueError`. |
+| 102 | `def richte_log_ein(config):` | Funktion `richte_log_ein`: richtet die Log-Ausgabe ein. |
+| 103 | `    datei = ORDNER / config.get("log", "datei", fallback="monitor.log")` | Liest den Dateinamen der Log-Datei aus `[log] datei`. `fallback` gilt, falls der Eintrag fehlt. |
+| 104 | `    format_ = logging.Formatter("%(asctime)s %(levelname)-8s %(message)s", "%Y-%m-%d %H:%M:%S")` | Legt das Format jeder Log-Zeile fest: Zeit, Stufe (auf 8 Zeichen aufgefüllt) und Meldung. |
+| 105 | `    handlers = [logging.FileHandler(datei, encoding="utf-8")]` | Erster Ausgabeweg (Handler): die Log-Datei. |
+| 106 | `    if sys.stderr:  # ohne Konsole (pyw, Aufgabenplanung) nur in die Datei schreiben` | `sys.stderr` ist `None`, wenn kein Konsolenfenster existiert (z. B. bei `pyw.exe` oder in der Aufgabenplanung). Nur wenn es eine Konsole gibt … |
+| 107 | `        handlers.append(logging.StreamHandler())` | … kommt ein zweiter Handler für die Bildschirmausgabe dazu. |
+| 108 | `    for handler in handlers:` | Für jeden Handler: |
+| 109 | `        handler.setFormatter(format_)` | Format setzen. |
+| 110 | `        log.addHandler(handler)` | Handler beim Logger anmelden. |
+| 111 | `    log.setLevel(logging.INFO)` | Ab Stufe INFO wird alles geloggt (DEBUG würde ignoriert). |
+| 114 | `def bewerte(wert, soft, hard):` | Funktion `bewerte`: vergleicht einen Messwert mit Soft- und Hardlimit. |
+| 115 | `    """Vergleicht einen Messwert mit seinen Limits."""` | Docstring. |
+| 116 | `    if wert >= hard:` | Ist der Wert mindestens so groß wie das Hardlimit … |
+| 117 | `        return HARD` | … wird HARD zurückgegeben. Mit `return` endet die Funktion sofort. |
+| 118 | `    if wert >= soft:` | Sonst: Ist er mindestens so groß wie das Softlimit … |
+| 119 | `        return SOFT` | … wird SOFT zurückgegeben. |
+| 120 | `    return OK` | Sonst ist alles OK. |
+| 123 | `def messe(simuliert, nur=None):` | Funktion `messe`: liest alle Messwerte. `simuliert` enthält vorgegebene Testwerte, `nur` optional die Namen der Werte, die gemessen werden sollen (#24, Parameter `--nur`). |
+| 124 | `    """Liest alle Werte, die ein Limit haben koennen (nicht 'users'), oder nur die aus 'nur'."""` | Docstring. |
+| 125 | `    werte = {}` | Leeres Dictionary für die Ergebnisse. |
+| 126 | `    for name, (_, funktion) in CHECKS.items():` | Läuft über alle Einträge aus `CHECKS`. `(_, funktion)` entpackt das Paar und verwirft den Anzeigetext. |
+| 127 | `        if name == "users" or (nur and name not in nur):` | Übersprungen werden die Benutzerliste (sie hat keine Grenzwerte) und, falls `nur` gesetzt ist, alle Werte, die nicht ausgewählt wurden … |
+| 128 | `            continue` | … also wird sie mit `continue` übersprungen. |
+| 129 | `        werte[name] = simuliert[name] if name in simuliert else funktion()` | Gibt es einen simulierten Wert, wird er genommen, sonst wird gemessen. Anders als früher (`simuliert.get(name, funktion())`) wird die Messfunktion jetzt **nur** aufgerufen, wenn sie gebraucht wird. Das spart z. B. bei der CPU 1 Sekunde pro Simulation. |
+| 130 | `    return werte` | Gibt alle Werte zurück. |
+| 133 | `def sende_mail(config, betreff, zeilen, art="Alarm"):` | Funktion `sende_mail`: verschickt eine Alarm- oder Entwarnungs-Mail. |
+| 134 | `    """Schickt eine Mail per SMTP. Gibt True zurueck, wenn sie raus ist."""` | Docstring. |
+| 135 | `    smtp = config["smtp"]` | Holt den Abschnitt `[smtp]` aus der INI-Datei. |
+| 136 | `    if not smtp.getboolean("aktiv", fallback=False):` | Ist SMTP in der INI-Datei abgeschaltet … |
+| 137 | `        log.info("SMTP deaktiviert, keine %s-Mail gesendet", art)` | … wird das geloggt … |
+| 138 | `        return False` | … und die Funktion gibt False zurück (keine Mail gesendet). |
+| 140 | `    nachricht = EmailMessage()` | Erstellt ein leeres E-Mail-Objekt. |
+| 141 | `    nachricht["Subject"] = betreff` | Setzt den Betreff. |
+| 142 | `    nachricht["From"] = smtp.get("absender")` | Setzt den Absender aus der INI-Datei. |
+| 143 | `    nachricht["To"] = smtp.get("empfaenger")` | Setzt den Empfänger aus der INI-Datei. |
+| 144 | `    nachricht.set_content("\n".join(zeilen + ["", "Diese Mail wurde automatisch von monitor.py gesendet."]))` | Setzt den Mailtext: die Zeilen plus Leerzeile und Hinweis, mit Zeilenumbrüchen (`\n`) verbunden. |
+| 146 | `    try:` | `try`: Fehler in diesem Block werden abgefangen und nicht als Absturz behandelt. |
+| 147 | `        with smtplib.SMTP(smtp.get("host"), smtp.getint("port"), timeout=10) as server:` | Baut eine Verbindung zum SMTP-Server auf (Host und Port aus der INI-Datei, Timeout 10 s). Mit `with` wird die Verbindung am Ende automatisch geschlossen. |
+| 148 | `            if smtp.getboolean("starttls", fallback=False):` | Ist STARTTLS eingeschaltet … |
+| 149 | `                server.starttls()` | … wird die Verbindung verschlüsselt. |
+| 150 | `            benutzer = smtp.get("benutzer", fallback="").strip()` | Liest den Benutzernamen. `.strip()` entfernt Leerzeichen. |
+| 151 | `            if benutzer:` | Nur wenn ein Benutzer eingetragen ist … |
+| 152 | `                server.login(benutzer, os.environ.get("LF8_SMTP_PASSWORT", ""))` | … erfolgt die Anmeldung. Das Passwort kommt aus der Umgebungsvariable `LF8_SMTP_PASSWORT` und steht nie in der Datei (Sicherheit). |
+| 153 | `            server.send_message(nachricht)` | Verschickt die Mail. |
+| 154 | `        log.info("%s-Mail an %s gesendet", art, smtp.get("empfaenger"))` | Loggt den Erfolg. |
+| 155 | `        return True` | Gibt True zurück. |
+| 156 | `    except (OSError, smtplib.SMTPException) as fehler:` | Fängt Netzwerkfehler (`OSError`, z. B. „Verbindung verweigert“) und SMTP-Fehler ab … |
+| 157 | `        log.error("%s-Mail konnte nicht gesendet werden: %s", art, fehler)` | … loggt sie als ERROR … |
+| 158 | `        return False` | … und gibt False zurück. Das Monitoring läuft trotzdem weiter. |
+| 161 | `def sende_an_zentrale(config, daten):` | Funktion `sende_an_zentrale`: schickt die Messwerte an die Zentrale. |
+| 162 | `    """Schickt die Messwerte dieser Runde als JSON an die Zentrale (HTTP POST)."""` | Docstring. |
+| 163 | `    if not config.getboolean("zentrale", "aktiv", fallback=False):` | Ist die Zentrale in der INI-Datei abgeschaltet … |
+| 164 | `        return` | … passiert nichts. |
+| 165 | `    url = config.get("zentrale", "url")` | Liest die URL der Zentrale. |
+| 166–168 | `    anfrage = urllib.request.Request(`<br>`        url, data=json.dumps(daten).encode("utf-8"),`<br>`        headers={"Content-Type": "application/json"}, method="POST")` | Baut eine HTTP-POST-Anfrage: Die Daten werden in JSON umgewandelt und als UTF-8-Bytes kodiert, der Header sagt dem Server, dass JSON kommt. |
+| 169 | `    try:` | Fehler abfangen: |
+| 170 | `        with urllib.request.urlopen(anfrage, timeout=5) as antwort:` | Schickt die Anfrage (Timeout 5 s) … |
+| 171 | `            antwort.read()` | … und liest die Antwort, damit die Verbindung sauber abgeschlossen wird. |
+| 172 | `    except (OSError, urllib.error.URLError) as fehler:` | Ist die Zentrale nicht erreichbar … |
+| 174 | `        log.warning("Zentrale %s nicht erreichbar: %s", url, fehler)` | … gibt es nur eine Warnung im Log. Das lokale Log bleibt die Rückfallebene (Fallback). |
+| 177 | `def lade_status():` | Funktion `lade_status`: liest, wann zuletzt für welchen Wert eine Alarm-Mail ging. |
+| 178 | `    """Merkt sich, wann zuletzt fuer welchen Wert eine Alarm-Mail ging (gegen Mail-Flut)."""` | Docstring. |
+| 179 | `    try:` | Versuchen: |
+| 180 | `        return json.loads(STATUS_DATEI.read_text(encoding="utf-8"))` | Datei lesen und den JSON-Text in ein Dictionary umwandeln. |
+| 181 | `    except (OSError, ValueError):` | Fehlt die Datei (`OSError`) oder ist sie kaputt (`ValueError`) … |
+| 182 | `        return {}` | … wird mit einem leeren Status weitergemacht. |
+| 185 | `def speichere_status(status):` | Funktion `speichere_status`: speichert den Status für die nächste Runde. |
+| 186 | `    try:` | Versuchen: |
+| 187 | `        STATUS_DATEI.write_text(json.dumps(status), encoding="utf-8")` | Dictionary als JSON in die Datei schreiben. |
+| 188 | `    except OSError as fehler:` | Bei einem Schreibfehler … |
+| 189 | `        log.error("Alarm-Status konnte nicht gespeichert werden: %s", fehler)` | … wird nur ein Fehler geloggt. |
+| 192 | `def pruefe(config, simuliert, nur=None):` | Funktion `pruefe`: eine komplette Prüfrunde. Das ist das Herzstück. Mit `nur` wird die Auswahl aus `--nur` an `messe` weitergereicht. |
+| 193 | `    """Eine Pruefrunde. Gibt den schlimmsten Status zurueck."""` | Docstring. |
+| 194 | `    host = socket.gethostname()` | Hostname des Rechners. |
+| 195 | `    limits = config["limits"]` | Abschnitt `[limits]` aus der INI-Datei. |
+| 196 | `    schlimmster = OK` | Startwert: OK. Am Ende steht hier der schlimmste Zustand dieser Runde. |
+| 197 | `    alarme = []          # Zeilen fuer die Alarm-Mail` | Liste für die Zeilen der Alarm-Mail. |
+| 198 | `    mail_fuer = []       # Namen der Werte, fuer die jetzt eine Alarm-Mail geht` | Liste der Werte, für die jetzt eine Mail rausgeht. |
+| 199 | `    unterdrueckt = []    # Texte der Werte, deren Mail wegen Sperrzeit entfaellt` | Liste der Werte, deren Mail wegen der Sperrzeit entfällt. |
+| 200 | `    entwarnungen = []    # Zeilen fuer die Entwarnungs-Mail` | Liste für die Zeilen der Entwarnungs-Mail. |
+| 201 | `    ergebnisse = {}      # fuer die Zentrale` | Dictionary mit allen Ergebnissen für die Zentrale. |
+| 206 | `    minuten = config.getfloat("alarm", "sperrzeit_minuten", fallback=60)` | Sperrzeit in Minuten aus `[alarm]`, Standard 60. |
+| 207 | `    jetzt = time.time()` | Aktuelle Zeit in Sekunden seit 1970 (Unix-Zeit). |
+| 208 | `    status_alt = {} if simuliert else lade_status()` | Alter Status aus der Datei. Bei einer Simulation wird er ignoriert (leeres Dictionary). |
+| 209 | `    status_neu = {}` | Neuer Status, der am Ende gespeichert wird. |
+| 211 | `    for name, wert in messe(simuliert, nur).items():` | Schleife über alle gemessenen bzw. ausgewählten Messwerte (Name und Wert). |
+| 212 | `        if f"{name}_soft" not in limits:` | Gibt es für den Wert kein Limit in der INI-Datei … |
+| 213 | `            continue` | … wird er übersprungen. |
+| 214 | `        soft = limits.getfloat(f"{name}_soft")` | Softlimit lesen (als Kommazahl). |
+| 215 | `        hard = limits.getfloat(f"{name}_hard")` | Hardlimit lesen. |
+| 216 | `        status = bewerte(wert, soft, hard)` | Zustand bestimmen (OK, SOFT oder HARD). |
+| 217 | `        text = CHECKS[name][0]` | Anzeigetext aus `CHECKS`. |
+| 218 | `        meldung = f"{host} {text}: {wert} [{STATUS_TEXT[status]}] (Soft {soft:g} / Hard {hard:g})"` | Baut die Log-Meldung. `:g` lässt unnötige Nachkommastellen weg (95.0 wird 95). |
+| 219–220 | `        ergebnisse[name] = {"text": text, "wert": wert, "status": STATUS_TEXT[status],`<br>`                            "soft": soft, "hard": hard}` | Speichert das Ergebnis für die Zentrale. |
+| 222 | `        if status == HARD:` | Ist das Hardlimit überschritten: |
+| 223 | `            log.critical(meldung)` | Log-Eintrag mit Stufe CRITICAL. |
+| 224 | `            letzte_mail = status_alt.get(name)` | Wann ging die letzte Mail für diesen Wert? `None`, wenn noch keine. |
+| 225 | `            if letzte_mail is None or jetzt - letzte_mail >= minuten * 60:` | Noch nie eine Mail **oder** die Sperrzeit ist abgelaufen (Minuten × 60 = Sekunden): |
+| 226 | `                alarme.append(f"  {text}: {wert} (Hardlimit {hard:g})")` | Zeile für die Alarm-Mail vormerken. |
+| 227 | `                mail_fuer.append(name)` | Wert in die Liste „Mail geht raus“ eintragen. |
+| 228 | `            else:` | Sonst, also innerhalb der Sperrzeit: |
+| 229 | `                status_neu[name] = letzte_mail` | Den alten Zeitpunkt behalten, damit die Sperre bestehen bleibt. |
+| 230 | `                unterdrueckt.append(text)` | Merken, dass die Mail unterdrückt wird. Das verhindert eine Mail-Flut. |
+| 231 | `        else:` | Sonst (kein Hardlimit): |
+| 232 | `            if status == SOFT:` | Bei Softlimit … |
+| 233 | `                log.warning(meldung)` | … Log-Eintrag WARNING. |
+| 234 | `            else:` | Sonst (OK) … |
+| 235 | `                log.info(meldung)` | … Log-Eintrag INFO. |
+| 236 | `            if name in status_alt:` | Stand der Wert vorher im Alarmstatus (es ging also eine Alarm-Mail) … |
+| 238 | `                log.info("Entwarnung: %s wieder unter dem Hardlimit", text)` | … wird die Entwarnung geloggt … |
+| 239 | `                entwarnungen.append(f"  {text}: {wert} (Hardlimit {hard:g}, jetzt {STATUS_TEXT[status]})")` | … und eine Zeile für die Entwarnungs-Mail vorgemerkt. |
+| 240 | `        schlimmster = max(schlimmster, status)` | Merkt sich den schlimmsten Zustand der Runde. Hier zahlt es sich aus, dass die Zustände Zahlen sind. |
+| 242 | `    if alarme:` | Gibt es Alarme: |
+| 243 | `        zeilen = [f"Auf dem Client {host} wurde ein Hardlimit ueberschritten:", ""] + alarme` | Text der Alarm-Mail zusammenbauen. |
+| 244 | `        if sende_mail(config, f"[LF8-Monitoring] HARDLIMIT auf {host}", zeilen, "Alarm"):` | Mail senden. Nur wenn das klappt … |
+| 245 | `            for name in mail_fuer:` | … wird für jeden betroffenen Wert … |
+| 246 | `                status_neu[name] = jetzt` | … der aktuelle Zeitpunkt gespeichert. Damit beginnt die Sperrzeit. |
+| 247 | `    if unterdrueckt:` | Gab es unterdrückte Mails … |
+| 248–249 | `        log.info("Keine neue Mail fuer %s (Sperrzeit %g min, Mail wurde schon gesendet)",`<br>`                 ", ".join(unterdrueckt), minuten)` | … wird im Log vermerkt, für welche Werte und warum. |
+| 250 | `    if entwarnungen:` | Gibt es Entwarnungen … |
+| 251 | `        zeilen = [f"Auf dem Client {host} ist wieder alles unter dem Hardlimit:", ""] + entwarnungen` | … wird der Text der Entwarnungs-Mail gebaut … |
+| 252 | `        sende_mail(config, f"[LF8-Monitoring] ENTWARNUNG auf {host}", zeilen, "Entwarnungs")` | … und die Mail gesendet. |
+| 253 | `    if not simuliert:` | Nur im Echtbetrieb (keine Simulation) … |
+| 254 | `        speichere_status(status_neu)` | … wird der neue Status gespeichert. |
+| 256–262 | `    sende_an_zentrale(config, {`<br>`        "zeit": datetime.now().isoformat(timespec="seconds"),`<br>`        "host": host,`<br>`        "gesamt": STATUS_TEXT[schlimmster],`<br>`        "simuliert": bool(simuliert),`<br>`        "werte": ergebnisse,`<br>`    })` | Schickt alle Werte der Runde als JSON an die Zentrale: Zeit, Host, Gesamtstatus, ob simuliert, alle Einzelwerte. |
+| 263 | `    return schlimmster` | Gibt den schlimmsten Zustand zurück. Er wird später zum Exit-Code. |
+| 266 | `def lies_simulation(eintraege):` | Funktion `lies_simulation`: wandelt Testwerte von der Kommandozeile um. |
+| 267 | `    """Wandelt z. B. ['ram=97', 'cpu=50'] in {'ram': 97.0, 'cpu': 50.0} um."""` | Docstring mit Beispiel. |
+| 268 | `    ergebnis = {}` | Leeres Ergebnis-Dictionary. |
+| 269 | `    for eintrag in eintraege:` | Für jeden Eintrag wie „ram=97“: |
+| 270 | `        name, _, wert = eintrag.partition("=")` | `partition("=")` teilt am Gleichheitszeichen in Name, „=“ und Wert. Das `=` wird mit `_` verworfen. |
+| 271 | `        if name not in CHECKS or name == "users" or not wert:` | Ist der Name unbekannt, ist es „users“ oder fehlt der Wert … |
+| 272 | `            sys.exit(f"Ungueltige Simulation: {eintrag} (Beispiel: ram=97)")` | … bricht das Programm mit einer Fehlermeldung ab. |
+| 273 | `        ergebnis[name] = float(wert)` | Sonst wird der Wert als Kommazahl gespeichert. |
+| 274 | `    return ergebnis` | Gibt die Simulationswerte zurück. |
+| 277 | `def setze_limits(config, eintraege):` | Funktion `setze_limits` (#24): überschreibt Limits aus `monitor.ini` für diesen einen Aufruf, z. B. `--limit ram=70:90`. Die Datei selbst wird nicht verändert. |
+| 278 | `    """Ueberschreibt Limits aus der INI per Kommandozeile, z. B. ['ram=70:90']."""` | Docstring. |
+| 279 | `    for eintrag in eintraege:` | Für jeden Eintrag wie „ram=70:90“: |
+| 280 | `        name, _, grenzen = eintrag.partition("=")` | `partition("=")` teilt in Name („ram“) und Grenzen („70:90“). |
+| 281 | `        soft, _, hard = grenzen.partition(":")` | `partition(":")` teilt die Grenzen in Soft („70“) und Hard („90“). |
+| 282 | `        try:` | Versuchen: |
+| 283 | `            soft, hard = float(soft), float(hard)` | Beide Texte in Kommazahlen umwandeln. |
+| 284 | `        except ValueError:` | Klappt das nicht (z. B. „ram=70“ ohne Hardlimit) … |
+| 285 | `            sys.exit(f"Ungueltiges Limit '{eintrag}' (erwartet z. B. ram=70:90)")` | … bricht das Programm mit einer verständlichen Meldung ab. |
+| 286–287 | `        if name not in CHECKS or name == "users":`<br>`            sys.exit(f"Ungueltiges Limit '{eintrag}' (unbekannter Messwert)")` | Unbekannter Name oder „users“ (hat keine Limits) → Abbruch mit Meldung. |
+| 288–291 | `        try:`<br>`            pruefe_limits(soft, hard)`<br>`        except ValueError as fehler:`<br>`            sys.exit(f"Ungueltiges Limit '{eintrag}' ({fehler})")` | Die Grenzwerte prüft `pruefe_limits()`. Wirft sie einen Fehler, steht dessen Text in der Abbruchmeldung (z. B. „Softlimit muss kleiner als Hardlimit sein“). |
+| 292 | `        config["limits"][f"{name}_soft"] = str(soft)` | Softlimit in die geladene Konfiguration schreiben (nur im Arbeitsspeicher). `configparser` speichert Werte als Text, deshalb `str()`. |
+| 293 | `        config["limits"][f"{name}_hard"] = str(hard)` | Hardlimit ebenso. |
+| 296 | `def main():` | Hauptprogramm. |
+| 297–303 | `    parser = argparse.ArgumentParser(`<br>`        description="Prueft Client-Werte gegen Soft-/Hardlimits.",`<br>`        epilog="Beispiele:\n"`<br>`               "  py monitor.py --intervall 60\n"`<br>`               "  py monitor.py --simuliere ram=97\n"`<br>`               "  py monitor.py --nur ram disk --limit ram=70:90",`<br>`        formatter_class=argparse.RawDescriptionHelpFormatter)` | Parser mit Beschreibung. `epilog` hängt Beispiele unten an die Hilfe an. `RawDescriptionHelpFormatter` sorgt dafür, dass die Zeilenumbrüche der Beispiele bei `-h` erhalten bleiben. |
+| 304 | `    parser.add_argument("--config", default=str(ORDNER / "monitor.ini"), help="Pfad zur INI-Datei")` | Parameter `--config`: Pfad zur INI-Datei, Standard ist `monitor.ini` neben dem Skript. |
+| 305–306 | `    parser.add_argument("--simuliere", nargs="*", default=[], metavar="WERT=ZAHL",`<br>`                        help="Messwert vorgeben, z. B. ram=97 disk=90")` | Parameter `--simuliere`: beliebig viele Werte (`nargs="*"`), z. B. `ram=97 disk=90`. |
+| 307–308 | `    parser.add_argument("--intervall", type=int, default=0,`<br>`                        help="alle N Sekunden wiederholen (0 = nur einmal)")` | Parameter `--intervall`: ganze Zahl in Sekunden. 0 heißt nur einmal prüfen. |
+| 309–310 | `    parser.add_argument("--nur", nargs="+", choices=[n for n in CHECKS if n != "users"], metavar="WERT",`<br>`                        help="nur diese Messwerte pruefen, z. B. --nur ram disk")` | Parameter `--nur` (#24): ein oder mehrere Messwerte (`nargs="+"`). Erlaubt sind nur die Namen aus `CHECKS` außer „users“, Tippfehler lehnt argparse also selbst ab. Beispiel: `--nur ram disk`. |
+| 311–312 | `    parser.add_argument("--limit", nargs="*", default=[], metavar="WERT=SOFT:HARD",`<br>`                        help="Limits fuer diesen Aufruf setzen, z. B. --limit ram=70:90 disk=80:90")` | Parameter `--limit` (#24): beliebig viele Einträge im Format `WERT=SOFT:HARD`, z. B. `--limit ram=70:90 disk=80:90`. |
+| 313 | `    args = parser.parse_args()` | Parameter einlesen. |
+| 315 | `    config = lade_config(args.config)` | Konfiguration laden. |
+| 316 | `    richte_log_ein(config)` | Logging einrichten. |
+| 317 | `    setze_limits(config, args.limit)` | Wendet die Limits aus `--limit` auf die Konfiguration an, bevor geprüft wird. |
+| 318 | `    simuliert = lies_simulation(args.simuliere)` | Simulationswerte umwandeln. |
+| 319 | `    if simuliert:` | Gibt es welche … |
+| 320 | `        log.info("Simulation aktiv: %s", simuliert)` | … wird das geloggt. |
+| 322 | `    if args.intervall <= 0:` | Ist kein Intervall angegeben … |
+| 323 | `        sys.exit(pruefe(config, simuliert, args.nur))` | … läuft genau eine Runde (nur mit den Werten aus `--nur`, falls angegeben). Ihr Ergebnis (0/1/2) wird als Exit-Code zurückgegeben. Das ist wichtig für die Aufgabenplanung und andere Skripte. |
+| 325 | `    try:` | Sonst: Dauerbetrieb. |
+| 326 | `        while True:` | Endlosschleife: |
+| 327 | `            pruefe(config, simuliert, args.nur)` | Prüfrunde (mit derselben Auswahl) … |
+| 328 | `            time.sleep(args.intervall)` | … dann `intervall` Sekunden warten. |
+| 329 | `    except KeyboardInterrupt:` | Bei Strg + C … |
+| 330 | `        log.info("Monitoring beendet")` | … wird sauber beendet und das ins Log geschrieben. |
+| 333 | `if __name__ == "__main__":` | Startet `main()` nur bei direktem Aufruf. |
+| 334 | `    main()` | Aufruf. |
 
 ---
 
@@ -941,35 +956,63 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 
 ---
 
-## gui/verlauf.py (neu, Grafik #30)
+## gui/verlauf.py (Grafik #30, mit Live-Messung und Tooltip)
 
-**Was macht das Skript?** Ein eigenes Fenster, das die Messwerte aus `client-monitoring/monitor.log` als Verlauf zeichnet: eine Linie mit farbigen Punkten (grün OK, gelb Softlimit, rot Hardlimit) und die beiden Limits als gestrichelte Linien. Oben wählt man Host und Messwert aus. Alle 10 Sekunden liest das Fenster das Log neu ein. Es braucht nur tkinter, kein Zusatzpaket.
+**Was macht das Skript?** Ein eigenes Fenster, das die Messwerte aus `client-monitoring/monitor.log` als Verlauf zeichnet: eine Linie mit farbigen Punkten (grün OK, gelb Softlimit, rot Hardlimit) und die beiden Limits als gestrichelte Linien. Oben wählt man Host, Messwert und wie viele Punkte gezeigt werden.
 
-**Test:** `tests/test_verlauf.py` prüft den Log-Parser mit Beispielzeilen und schützt davor, dass jemand das Log-Format in `monitor.py` ändert, ohne die Grafik anzupassen.
+- **Live-Messung:** Beim Start misst das Fenster selbst, standardmäßig alle 5 Sekunden. Es nutzt dafür `monitor.pruefe()`, also genau die Logik von `monitor.py` mit Log, Mail und Zentrale. Der Button schaltet die Live-Messung an und aus, „Jetzt messen“ startet eine einzelne Messung.
+- **Intervall einstellen:** „Messen alle [Zahl] [Sekunden/Minuten]“. Daneben steht, was das ergibt (z. B. „= 12 Messungen pro Minute“). Die Änderung gilt sofort und wird gespeichert. Erlaubt sind 2 Sekunden bis 24 Stunden.
+- **Grenzwerte einstellen:** Der Knopf „Grenzwerte …“ öffnet ein kleines Fenster mit Soft- und Hardlimit für jeden Messwert und dem Standardwert daneben. „Speichern“ prüft die Eingaben (Zahlen, Soft < Hard, Prozent höchstens 100) und übernimmt sie für die nächste Messung. „Standard eintragen“ setzt die Werte aus `monitor.ini` zurück in die Felder.
+- **Wo wird gespeichert?** In `client-monitoring/monitor.local.ini`. Sie überschreibt nur die geänderten Werte aus `monitor.ini`. Per `.gitignore` kommt sie nicht ins Repo, also hat jeder Rechner seine eigenen Werte, und die Standardwerte für alle bleiben in `monitor.ini`. Auch `monitor.py` liest diese Datei.
+- **Tooltip:** Fährt man mit der Maus über einen Punkt, zeigt ein Kasten Datum und Uhrzeit, Wert, Status und die Limits.
+- **y-Achse:** Bei Prozentwerten geht sie bis 100. Bei allen anderen Werten (z. B. Prozessanzahl) bekommt sie etwas Luft über Hardlimit bzw. Maximum, aufgerundet auf eine glatte Zahl.
+
+Das Fenster braucht nur tkinter, kein Zusatzpaket.
+
+**Test:** `tests/test_verlauf.py` prüft den Log-Parser, die y-Achse, den Tooltip-Text, die Suche nach dem Punkt unter der Maus und die Live-Messung (mit Attrappe statt echter Messung). Außerdem schützt der Test davor, dass jemand das Log-Format in `monitor.py` ändert, ohne die Grafik anzupassen. `tests/test_einstellungen.py` prüft Intervall-Umrechnung, Eingabeprüfung der Grenzwerte und das Speichern in `monitor.local.ini` (in einem Temp-Ordner, die echte Datei bleibt unberührt).
 
 Dieses Skript ist abschnittsweise erklärt:
 
 | Zeilen | Abschnitt | Was passiert |
 |---|---|---|
-| 1–10 | Docstring | Zweck und Aufruf (`--datei` für eine andere Log-Datei). |
-| 11–16 | Importe | `math` für die Achsenskalierung, `re` (reguläre Ausdrücke) zum Zerlegen der Log-Zeilen, `defaultdict` zum Sammeln der Messreihen, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
-| 18 | `STANDARD_LOG` | Pfad zu `client-monitoring/monitor.log`, berechnet von der Lage der Datei aus. |
-| 20–25 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
-| 27–28 | Farben | Status → Farbe (wie in der GUI) und die Farben für Hintergrund, Achsen und Schrift. |
-| 31–45 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
-| 48–55 | `schoene_obergrenze()` | Rundet die Obergrenze der y-Achse auf einen glatten Wert (106,7 → 120), damit die Achse glatte Zahlen zeigt. `math.log10` bestimmt die Größenordnung (z. B. 100), dann wird der kleinste passende Faktor gesucht. |
-| 57–62 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
-| 65–96 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste mit zwei Auswahllisten (`ttk.Combobox`), Button „Neu laden“, Info-Text und die Zeichenfläche (`tk.Canvas`). Bei einer Auswahl und bei Größenänderung des Fensters wird neu gezeichnet. |
-| 98–108 | `laden()` | Liest das Log, füllt die Host-Liste und zeigt die Anzahl der Messungen. Mit `after(10_000, …)` ruft sich die Methode alle 10 Sekunden selbst wieder auf, wie die Warteschlange in `gui_start.py`. |
-| 110–115 | `auswahl_aktualisieren()` | Füllt die Messwert-Liste passend zum gewählten Host. |
-| 117–125 | `zeichnen()`: Start | Löscht die Fläche. Gibt es keine Daten, erscheint ein Hinweis („Zuerst monitor.py ausführen“). |
-| 127–135 | Koordinaten | Ränder festlegen. Die y-Achse reicht bis 10 % über das Hardlimit bzw. den größten Wert, aufgerundet auf einen glatten Wert. Die Hilfsfunktionen `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
-| 137–142 | Achsen | Achsenlinien und fünf Beschriftungen an der y-Achse (0 %, 25 %, … des Bereichs). |
-| 144–148 | Limits | Softlimit (gelb) und Hardlimit (rot) als gestrichelte Linien (`dash=(6, 4)`) mit Beschriftung. |
-| 150–155 | Verlauf | Eine Linie durch alle Messpunkte, darüber pro Messung ein Kreis in der Farbe seines Status. |
-| 157–164 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten. Der erste ist links-, der letzte rechtsbündig ausgerichtet, damit nichts abgeschnitten wird. Oben links steht der aktuelle Wert in Statusfarbe. |
-| 167–182 | `main()` | Parameter `--datei` lesen, tkinter importieren, Fenster erzeugen, Ereignisschleife starten. |
-
+| 1–19 | Docstring | Zweck, was im Fenster einstellbar ist, und Aufruf (`--intervall`, `--ohne-messung`, `--datei`, `-h`). |
+| 20–28 | Importe | `configparser` (Standardwerte lesen), `math` (Achse, Abstand), `re` (reguläre Ausdrücke), `sys` (Suchpfad für `monitor`), `threading` (Live-Messung im Hintergrund), `defaultdict`, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
+| 30–33 | Pfade | Repo-Ordner, `client-monitoring`, die Standard-Log-Datei und `monitor.ini`, berechnet von der Lage der Datei aus. |
+| 37–40 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
+| 42–46 | Konstanten | Status → Farbe, Farben der Fläche und des Tooltips, Auswahl „Anzeige“, Einheiten (Sekunden = 1, Minuten = 60) und die Grenzen fürs Intervall (2 s bis 24 h, Standard 5 s). |
+| 51–65 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
+| 68–73 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
+| 76–82 | `schoene_obergrenze()` | Rundet auf einen glatten Wert auf (660 → 700). `math.log10` bestimmt die Größenordnung, dann wird der kleinste passende Faktor gesucht. |
+| 85–90 | `achsen_obergrenze()` | Für Messwerte mit „%“ im Namen ist die Achse genau 0–100. Sonst gibt es 10 % Luft über Hardlimit bzw. größtem Wert. |
+| 93–97 | `beschreibung()` | Baut den Tooltip-Text: Datum + Uhrzeit, Messwert, Status, Soft-/Hardlimit. |
+| 100–107 | `naechster_punkt()` | Sucht den Punkt, der dem Mauszeiger am nächsten ist. `math.hypot` berechnet den Abstand (Satz des Pythagoras). Nur Punkte bis 10 Pixel Abstand zählen. |
+| 110–116 | `in_sekunden()` | Rechnet die Eingabe in Sekunden um („2“ + „Minuten“ → 120). Ein Komma wird zum Punkt („0,5“ geht). Ist der Text keine Zahl, kommt ein `ValueError`. Das Ergebnis wird mit `min(max(…))` auf 2 s bis 24 h begrenzt. |
+| 119–123 | `zahl_und_einheit()` | Der umgekehrte Weg für die Anzeige: volle Minuten als Minuten (600 → 10 Minuten), sonst Sekunden. |
+| 126–131 | `dauer_text()` | Kurzform für den Live-Knopf: „5 s“, „2 min“, „1 min 30 s“. `divmod` liefert Minuten und Rest auf einmal. |
+| 134–139 | `takt_text()` | Wie viele Messungen das ergibt: bis 60 s pro Minute, darüber pro Stunde. Geht die Rechnung glatt auf, steht „=“, sonst „≈“ und eine Nachkommastelle mit deutschem Komma. |
+| 142–161 | `lies_grenzwerte()` | Prüft alle Eingaben aus dem Grenzwerte-Fenster: Zahl (Komma erlaubt), nicht negativ, Soft kleiner als Hard, bei Prozentwerten höchstens 100. Jede Fehlermeldung nennt den Messwert, damit man sieht, welche Zeile falsch ist. |
+| 166–184 | `LiveMessung.__init__` | Importiert `monitor.py`, lädt `monitor.ini` (mit eigenen Werten) und richtet das Log ein. Ohne `--intervall` gilt das gespeicherte Intervall aus `[verlauf]`, sonst 5 s. Zwei `threading.Event`: `stopp` beendet den Hintergrund-Thread, `wecker` unterbricht die Wartezeit. |
+| 186–190 | `setze_intervall()` | Neues Intervall merken, in `monitor.local.ini` speichern und den Wecker auslösen: Es wird sofort gemessen und danach im neuen Takt weiter. Ohne Wecker würde ein alter Takt von 10 Minuten erst zu Ende gewartet. |
+| 192–202 | `grenzwerte()` | Liste aller Messwerte mit Limits: aktueller Wert (mit eigenen Änderungen) und Standardwert. Für den Standard wird nur `monitor.ini` gelesen, ohne `monitor.local.ini`. |
+| 204–214 | `speichere_grenzwerte()` | Schreibt die neuen Grenzwerte. Ist ein Wert gleich dem Standard, wird er aus der eigenen Datei entfernt (`None`), damit spätere Änderungen an `monitor.ini` wieder greifen. Danach wird die Konfiguration neu geladen und sofort gemessen. |
+| 216–232 | `einmal`, `starten`, `anhalten`, `laeuft` | Eine Einzelmessung in eigenem Thread, die Dauer-Messung starten oder stoppen (Stopp weckt auch den Wecker, damit sie sofort endet), abfragen, ob sie läuft. |
+| 234–241 | `_schleife()` | Der Hintergrund-Thread: `monitor.pruefe()` aufrufen, dann bis zu `intervall` Sekunden auf den Wecker warten und ihn zurücksetzen. Ein Fehler in einer Runde landet im Log, die Messung läuft weiter. |
+| 249–321 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste 1 mit Host, Messwert, Anzeige und Info-Text. Leiste 2 mit Live-Knopf, „Jetzt messen“, „Messen alle“ (`ttk.Spinbox` für die Zahl, `Combobox` für die Einheit, Text mit Messungen pro Minute) und „Grenzwerte …“. Enter, Verlassen des Felds, die Pfeile der Spinbox und die Einheitenwahl übernehmen das Intervall. Ohne Live-Messung sind diese Elemente ausgegraut. Darunter die Zeichenfläche (`tk.Canvas`) mit Tooltip bei Mausbewegung. Beim Schließen wird die Live-Messung gestoppt. |
+| 324–330 | `knopf_beschriften()` | Live-Knopf beschriften („■ Live stoppen (5 s)“ oder „▶ Live-Messung starten“) und den Takt-Text aktualisieren. |
+| 332–344 | `intervall_uebernehmen()` | Eingabe umrechnen. Bei Unsinn bleibt der alte Wert. Die Felder zeigen danach den tatsächlich genutzten Wert (z. B. 1 s → 2 s). Nur wenn sich etwas ändert, wird gespeichert. |
+| 346–347 | `grenzwerte_oeffnen()` | Öffnet das Grenzwerte-Fenster. Nach dem Speichern wird die Grafik 2,5 s später neu geladen, damit der neue Punkt mit den neuen Limit-Linien schon da ist. |
+| 349–363 | Bedienung | Live umschalten, Einzelmessung (nach 2,5 s neu laden, weil die CPU-Messung 1 s dauert), Schließen. |
+| 366–384 | Daten | `laden_einmal()` liest das Log und füllt die Auswahllisten. `laden()` wiederholt das per `after()` alle 2 Sekunden bei laufender Live-Messung, sonst alle 10 Sekunden. |
+| 387–401 | `zeichnen()`: Start | Fläche löschen, die gewählte Messreihe holen und auf die letzten N Punkte kürzen, Info-Text setzen. Ohne Daten erscheint ein Hinweis. |
+| 403–411 | Koordinaten | Ränder und y-Obergrenze festlegen. `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
+| 413–424 | Achsen und Limits | Achsen, waagrechte Hilfslinien mit Beschriftung, Soft- und Hardlimit als gestrichelte Linien (`dash=(6, 4)`). Die Limits kommen vom letzten Messpunkt, also zeigt die Grafik nach einer Änderung ab der nächsten Messung die neuen Linien. |
+| 426–433 | Verlauf | Die Pixelpositionen werden für den Tooltip gemerkt. Dann wird die Linie gezeichnet und pro Messung ein Kreis in Statusfarbe (bei vielen Punkten kleiner). |
+| 435–442 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten, oben links der aktuelle Wert mit Uhrzeit. |
+| 444–463 | `maus_bewegt()` | Alten Tooltip löschen (Tag `"tipp"`), Punkt unter der Maus suchen, ihn weiß umranden und einen Kasten mit `beschreibung()` daneben zeichnen. Der Kasten steht rechts vom Punkt, am rechten Rand links davon. |
+| 466–505 | `GrenzwertFenster.__init__` | Ein `tk.Toplevel` (zweites Fenster). `transient()` hält es über dem Hauptfenster, `grab_set()` sperrt das Hauptfenster, solange es offen ist. Mit `grid()` entsteht eine Tabelle: Messwert, zwei Eingabefelder (`ttk.Entry`), Standardwert. Darunter eine Meldezeile und die Knöpfe. Enter speichert, Esc schließt. |
+| 507–513 | `standard()` | Schreibt die Standardwerte aus `monitor.ini` in alle Felder. Gespeichert wird erst mit „Speichern“. |
+| 515–524 | `speichern()` | Liest alle Felder, prüft sie mit `lies_grenzwerte()`. Bei einem Fehler erscheint die Meldung rot und das Fenster bleibt offen. Sonst wird gespeichert, das Fenster geschlossen und die Grafik neu geladen. |
+| 527–555 | `main()` | Parameter lesen (`epilog` zeigt Beispiele bei `-h`). Ein angegebenes `--intervall` wird auf 2 s bis 24 h begrenzt und hat Vorrang vor dem gespeicherten Wert. Die Live-Messung gibt es nur für das eigene `monitor.log` und nicht bei `--ohne-messung`. Dann Fenster erzeugen und Ereignisschleife starten. |
 ---
 
 ## Neue Tests (Sprint 3)
@@ -977,7 +1020,8 @@ Dieses Skript ist abschnittsweise erklärt:
 | Datei | Tests | prüft |
 |---|---:|---|
 | `tests/test_messwert3_parameter.py` | 10 | Messwert 3 (größter RAM-Verbraucher, Top-Liste, Limits in der INI) und `--limit`/`--nur` aus #24, inkl. ungültiger Eingaben. Außerdem, dass simulierte Werte nicht mehr unnötig gemessen werden. |
-| `tests/test_verlauf.py` | 6 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, glatte Achsen-Obergrenze, Kopplung an das Log-Format von `monitor.py`. |
+| `tests/test_einstellungen.py` | 14 | Einstellungen ohne Code: Intervall-Umrechnung (Sekunden/Minuten, Grenzen 2 s bis 24 h), Anzeige-Texte, Eingabeprüfung der Grenzwerte, `monitor.local.ini` überschreibt `monitor.ini` ohne sie zu ändern, Intervall und Grenzwerte werden gespeichert und gelten für die nächste Messung. |
+| `tests/test_verlauf.py` | 12 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, y-Achse (Prozent bis 100), Tooltip-Text, Punkt unter der Maus, Live-Messung, Kopplung an das Log-Format von `monitor.py`. |
 
 Alle Tests laufen bei jedem Push automatisch über GitHub Actions (`.github/workflows/tests.yml`).
 ---

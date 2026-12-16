@@ -33,7 +33,7 @@ Lernfeld-8/
 ├── Start.bat                     Doppelklick: startet die GUI
 ├── gui/
 │   ├── gui_start.py              GUI: ein Reiter pro Skript, Live-Ausgabe, "Alle starten"
-│   └── verlauf.py                Verlaufsgrafik der Messwerte aus monitor.log
+│   └── verlauf.py                Verlaufsgrafik mit Live-Messung und Tooltip
 ├── skripte/
 │   ├── prozess_anzahl.py         Messwert 2: Anzahl laufender Prozesse
 │   ├── ram_prozesse.py           Messwert 3: welcher Prozess belegt wie viel RAM
@@ -76,7 +76,8 @@ py client-monitoring/monitor.py --simuliere ram=97      # Alarm vorführen
 
 # Zentrale und Grafik
 py client-monitoring/zentrale/zentrale.py               # danach http://localhost:8000 öffnen
-py gui/verlauf.py                                       # Verlauf aus monitor.log
+py gui/verlauf.py                                       # Verlauf + Live-Messung alle 5 s
+py gui/verlauf.py --intervall 10 --ohne-messung        # andere Intervalle / nur anzeigen
 ```
 
 Beispielausgabe von `monitor.py --simuliere ram=97`:
@@ -99,7 +100,7 @@ Die Grenzwerte stehen in [`client-monitoring/monitor.ini`](client-monitoring/mon
 | Log mit Datum, Uhrzeit, Hostname | `monitor.log` | `test_verlauf.py` (Log-Format) |
 | Alarm per Mail mit Sperrzeit | `monitor.py` → SMTP (Mailpit) | Integrationstest, Endtest auf VMs |
 | Kommandozeilenparameter, Hilfe `-h` | argparse in allen Skripten (`--nur`, `--limit`, `--top`) | `test_messwert3_parameter.py` |
-| Grafische Darstellung | `gui/verlauf.py`, Zentrale im Browser | `test_verlauf.py` |
+| Grafische Darstellung | `gui/verlauf.py` (Live-Messung, Tooltip pro Punkt), Zentrale im Browser | `test_verlauf.py` |
 | Automatische Tests | `.github/workflows/tests.yml` | Badge oben, Reiter **Actions** |
 
 ## Tests
@@ -115,7 +116,7 @@ py -m pytest -v
 | `test_prozess_anzahl.py` | Zählen der Prozesse, häufigste Programme, echter Wert > 0 |
 | `test_client_monitoring.py` | `bewerte()` (OK/Soft/Hard), Simulation, Eingabeprüfung der Zentrale |
 | `test_messwert3_parameter.py` | Messwert 3, `--limit` und `--nur` |
-| `test_verlauf.py` | Log-Parser der Verlaufsgrafik |
+| `test_verlauf.py` | Log-Parser, y-Achse, Tooltip und Live-Messung der Verlaufsgrafik |
 | `test_integration.py` | startet eine echte Zentrale, ruft `monitor.py` auf und prüft, ob die Meldung ankommt |
 
 ### Automatisch auf GitHub (CI)

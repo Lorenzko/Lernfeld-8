@@ -941,35 +941,46 @@ Die GUI besteht aus **einer Konfigurationsliste, zwei Klassen und einer Wartesch
 
 ---
 
-## gui/verlauf.py (neu, Grafik #30)
+## gui/verlauf.py (Grafik #30, mit Live-Messung und Tooltip)
 
-**Was macht das Skript?** Ein eigenes Fenster, das die Messwerte aus `client-monitoring/monitor.log` als Verlauf zeichnet: eine Linie mit farbigen Punkten (grün OK, gelb Softlimit, rot Hardlimit) und die beiden Limits als gestrichelte Linien. Oben wählt man Host und Messwert aus. Alle 10 Sekunden liest das Fenster das Log neu ein. Es braucht nur tkinter, kein Zusatzpaket.
+**Was macht das Skript?** Ein eigenes Fenster, das die Messwerte aus `client-monitoring/monitor.log` als Verlauf zeichnet: eine Linie mit farbigen Punkten (grün OK, gelb Softlimit, rot Hardlimit) und die beiden Limits als gestrichelte Linien. Oben wählt man Host, Messwert und wie viele Punkte gezeigt werden.
 
-**Test:** `tests/test_verlauf.py` prüft den Log-Parser mit Beispielzeilen und schützt davor, dass jemand das Log-Format in `monitor.py` ändert, ohne die Grafik anzupassen.
+- **Live-Messung:** Beim Start misst das Fenster selbst alle 5 Sekunden (`--intervall` ändert das). Es nutzt dafür `monitor.pruefe()`, also genau die Logik von `monitor.py` mit Log, Mail und Zentrale. Der Button schaltet die Live-Messung an und aus, „Jetzt messen“ startet eine einzelne Messung.
+- **Tooltip:** Fährt man mit der Maus über einen Punkt, zeigt ein Kasten Datum und Uhrzeit, Wert, Status und die Limits.
+- **y-Achse:** Bei Prozentwerten geht sie bis 100. Bei allen anderen Werten (z. B. Prozessanzahl) bekommt sie etwas Luft über Hardlimit bzw. Maximum, aufgerundet auf eine glatte Zahl.
+
+Das Fenster braucht nur tkinter, kein Zusatzpaket.
+
+**Test:** `tests/test_verlauf.py` prüft den Log-Parser, die y-Achse, den Tooltip-Text, die Suche nach dem Punkt unter der Maus und die Live-Messung (mit Attrappe statt echter Messung). Außerdem schützt der Test davor, dass jemand das Log-Format in `monitor.py` ändert, ohne die Grafik anzupassen.
 
 Dieses Skript ist abschnittsweise erklärt:
 
 | Zeilen | Abschnitt | Was passiert |
 |---|---|---|
-| 1–10 | Docstring | Zweck und Aufruf (`--datei` für eine andere Log-Datei). |
-| 11–16 | Importe | `math` für die Achsenskalierung, `re` (reguläre Ausdrücke) zum Zerlegen der Log-Zeilen, `defaultdict` zum Sammeln der Messreihen, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
-| 18 | `STANDARD_LOG` | Pfad zu `client-monitoring/monitor.log`, berechnet von der Lage der Datei aus. |
-| 20–25 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
-| 27–28 | Farben | Status → Farbe (wie in der GUI) und die Farben für Hintergrund, Achsen und Schrift. |
-| 31–45 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
-| 48–55 | `schoene_obergrenze()` | Rundet die Obergrenze der y-Achse auf einen glatten Wert (106,7 → 120), damit die Achse glatte Zahlen zeigt. `math.log10` bestimmt die Größenordnung (z. B. 100), dann wird der kleinste passende Faktor gesucht. |
-| 57–62 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
-| 65–96 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste mit zwei Auswahllisten (`ttk.Combobox`), Button „Neu laden“, Info-Text und die Zeichenfläche (`tk.Canvas`). Bei einer Auswahl und bei Größenänderung des Fensters wird neu gezeichnet. |
-| 98–108 | `laden()` | Liest das Log, füllt die Host-Liste und zeigt die Anzahl der Messungen. Mit `after(10_000, …)` ruft sich die Methode alle 10 Sekunden selbst wieder auf, wie die Warteschlange in `gui_start.py`. |
-| 110–115 | `auswahl_aktualisieren()` | Füllt die Messwert-Liste passend zum gewählten Host. |
-| 117–125 | `zeichnen()`: Start | Löscht die Fläche. Gibt es keine Daten, erscheint ein Hinweis („Zuerst monitor.py ausführen“). |
-| 127–135 | Koordinaten | Ränder festlegen. Die y-Achse reicht bis 10 % über das Hardlimit bzw. den größten Wert, aufgerundet auf einen glatten Wert. Die Hilfsfunktionen `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
-| 137–142 | Achsen | Achsenlinien und fünf Beschriftungen an der y-Achse (0 %, 25 %, … des Bereichs). |
-| 144–148 | Limits | Softlimit (gelb) und Hardlimit (rot) als gestrichelte Linien (`dash=(6, 4)`) mit Beschriftung. |
-| 150–155 | Verlauf | Eine Linie durch alle Messpunkte, darüber pro Messung ein Kreis in der Farbe seines Status. |
-| 157–164 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten. Der erste ist links-, der letzte rechtsbündig ausgerichtet, damit nichts abgeschnitten wird. Oben links steht der aktuelle Wert in Statusfarbe. |
-| 167–182 | `main()` | Parameter `--datei` lesen, tkinter importieren, Fenster erzeugen, Ereignisschleife starten. |
-
+| 1–14 | Docstring | Zweck und Aufruf (`--intervall`, `--ohne-messung`, `--datei`). |
+| 15–22 | Importe | `math` (Achse, Abstand), `re` (reguläre Ausdrücke), `sys` (Suchpfad für `monitor`), `threading` (Live-Messung im Hintergrund), `defaultdict`, `datetime`, `Path`. tkinter wird erst beim Öffnen des Fensters importiert, damit die Tests auch ohne Bildschirm laufen (z. B. auf GitHub). |
+| 24–26 | Pfade | Repo-Ordner, `client-monitoring` und die Standard-Log-Datei, berechnet von der Lage der Datei aus. |
+| 30–33 | `MUSTER` | Regulärer Ausdruck für eine Messzeile. Benannte Gruppen (`(?P<name>…)`) holen Zeit, Host, Messwert-Text, Wert, Status, Soft- und Hardlimit heraus. |
+| 35–37 | Konstanten | Status → Farbe, Farben der Fläche und des Tooltips, Auswahl „Anzeige“ (letzte 30/100/500 Punkte oder alle). |
+| 42–56 | `lies_log()` | Geht alle Zeilen durch. Passt eine Zeile nicht auf das Muster (Fehler, Mail, Start), wird sie übersprungen. Treffer werden nach (Host, Messwert) gruppiert: `{(host, text): [(zeit, wert, status, soft, hard), …]}`. |
+| 59–64 | `lies_datei()` | Liest die Datei (mit `errors="replace"` gegen kaputte Zeichen). Fehlt sie, gibt es eine leere Auswertung statt eines Absturzes. |
+| 67–73 | `schoene_obergrenze()` | Rundet auf einen glatten Wert auf (660 → 700). `math.log10` bestimmt die Größenordnung, dann wird der kleinste passende Faktor gesucht. |
+| 76–81 | `achsen_obergrenze()` | Für Messwerte mit „%“ im Namen ist die Achse genau 0–100. Sonst gibt es 10 % Luft über Hardlimit bzw. größtem Wert. |
+| 84–88 | `beschreibung()` | Baut den Tooltip-Text: Datum + Uhrzeit, Messwert, Status, Soft-/Hardlimit. |
+| 91–98 | `naechster_punkt()` | Sucht den Punkt, der dem Mauszeiger am nächsten ist. `math.hypot` berechnet den Abstand (Satz des Pythagoras). Nur Punkte bis 10 Pixel Abstand zählen. |
+| 103–115 | `LiveMessung.__init__` | Importiert `monitor.py`, lädt `monitor.ini` und richtet das Log ein. `threading.Event` dient als Stopp-Signal für den Hintergrund-Thread. |
+| 117–132 | `einmal`, `starten`, `anhalten`, `laeuft` | Eine Einzelmessung in eigenem Thread, die Dauer-Messung starten oder stoppen, abfragen, ob sie läuft. |
+| 134–140 | `_schleife()` | Der Hintergrund-Thread: `monitor.pruefe()` aufrufen, dann `intervall` Sekunden warten. `stopp.wait()` wartet so, dass „Stopp“ sofort wirkt. Ein Fehler in einer Runde landet im Log, die Messung läuft weiter. |
+| 148–201 | `VerlaufFenster.__init__` | Baut das Fenster: Leiste 1 mit Host, Messwert und Anzeige, Leiste 2 mit Live-Button, „Jetzt messen“ und Info-Text, darunter die Zeichenfläche (`tk.Canvas`). Mausbewegung (`<Motion>`) löst den Tooltip aus. Beim Schließen wird die Live-Messung gestoppt. |
+| 204–224 | Bedienung | Button-Beschriftung (Live an/aus), Umschalten, Einzelmessung (nach 2,5 s neu laden, weil die CPU-Messung 1 s dauert), Schließen. |
+| 227–245 | Daten | `laden_einmal()` liest das Log und füllt die Auswahllisten. `laden()` wiederholt das per `after()` alle 2 Sekunden bei laufender Live-Messung, sonst alle 10 Sekunden. |
+| 248–262 | `zeichnen()`: Start | Fläche löschen, die gewählte Messreihe holen und auf die letzten N Punkte kürzen, Info-Text setzen. Ohne Daten erscheint ein Hinweis. |
+| 264–272 | Koordinaten | Ränder und y-Obergrenze festlegen. `y(wert)` und `x(index)` rechnen Messwerte in Pixel um. In tkinter wächst y nach **unten**, deshalb `unten - …`. |
+| 274–285 | Achsen und Limits | Achsen, waagrechte Hilfslinien mit Beschriftung, Soft- und Hardlimit als gestrichelte Linien (`dash=(6, 4)`). |
+| 287–294 | Verlauf | Die Pixelpositionen werden für den Tooltip gemerkt. Dann wird die Linie gezeichnet und pro Messung ein Kreis in Statusfarbe (bei vielen Punkten kleiner). |
+| 296–303 | Zeitachse | Erster, mittlerer und letzter Zeitpunkt unten, oben links der aktuelle Wert mit Uhrzeit. |
+| 305–324 | `maus_bewegt()` | Alten Tooltip löschen (Tag `"tipp"`), Punkt unter der Maus suchen, ihn weiß umranden und einen Kasten mit `beschreibung()` daneben zeichnen. Der Kasten steht rechts vom Punkt, am rechten Rand links davon. |
+| 327–347 | `main()` | Parameter lesen. Die Live-Messung gibt es nur für das eigene `monitor.log` und nicht bei `--ohne-messung`, mindestens alle 2 Sekunden. Dann Fenster erzeugen und Ereignisschleife starten. |
 ---
 
 ## Neue Tests (Sprint 3)
@@ -977,7 +988,7 @@ Dieses Skript ist abschnittsweise erklärt:
 | Datei | Tests | prüft |
 |---|---:|---|
 | `tests/test_messwert3_parameter.py` | 10 | Messwert 3 (größter RAM-Verbraucher, Top-Liste, Limits in der INI) und `--limit`/`--nur` aus #24, inkl. ungültiger Eingaben. Außerdem, dass simulierte Werte nicht mehr unnötig gemessen werden. |
-| `tests/test_verlauf.py` | 6 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, glatte Achsen-Obergrenze, Kopplung an das Log-Format von `monitor.py`. |
+| `tests/test_verlauf.py` | 12 | Log-Parser der Grafik: nur Messzeilen, Gruppierung nach Host und Messwert, Limits und Zeit, fehlende Datei, y-Achse (Prozent bis 100), Tooltip-Text, Punkt unter der Maus, Live-Messung, Kopplung an das Log-Format von `monitor.py`. |
 
 Alle Tests laufen bei jedem Push automatisch über GitHub Actions (`.github/workflows/tests.yml`).
 ---
